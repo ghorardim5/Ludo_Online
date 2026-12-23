@@ -41,6 +41,8 @@ input{font:inherit;color:var(--ink);background:var(--panel);border:2px solid var
 @keyframes dash{to{stroke-dashoffset:-.8}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 [hidden]{display:none!important}
+#board,#board *{outline:none!important;-webkit-tap-highlight-color:transparent}
+#board .tok:focus-visible .ring{stroke:#f2b705;stroke-width:.14}
 /* board-first layout */
 main{max-width:none;padding:4px;gap:6px;flex-direction:column;flex-wrap:nowrap;align-items:center;justify-content:flex-start;min-height:100vh;min-height:100dvh}
 #board{flex:none;width:min(100vw - 8px,100dvh - 225px);min-width:280px;border-width:3px;border-radius:8px}
@@ -274,6 +276,7 @@ function best(){
 }
 function pick(p,t,cpu){
   if(busy||over||!mine()||p!==turn||!moves.includes(t)||(seats[p]==='cpu'&&!cpu))return;
+  if(document.activeElement&&board.contains(document.activeElement))document.activeElement.blur?.();
   busy=true;const d=die;let left=pos[p][t]<0?1:d;
   pool.splice(pool.indexOf(d),1);moves=[];
   render();
