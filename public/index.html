@@ -25,7 +25,7 @@ button:disabled{opacity:.45;cursor:default}
 #die:disabled{opacity:1}
 #die.roll{animation:spin .4s}
 @keyframes spin{to{transform:rotate(360deg)}}
-#pool{display:flex;gap:8px;min-height:46px}
+#pool{flex-wrap:wrap;display:flex;gap:8px;min-height:46px}
 #pool button{min-width:46px;font-weight:800}
 #pool button[aria-pressed="true"]{background:#f2b705;border-color:#17302b;color:#17302b}
 #pool button:disabled{opacity:1}
@@ -69,7 +69,7 @@ aside{position:relative}
 #turn .dot{width:12px;height:12px}
 #play #new{grid-column:3;grid-row:5;padding:4px 10px}
 #play #tag,#play #turn,#play #pool,#play #msg{grid-column:2/-1}
-#passed{grid-column:1/-1;font-size:.9rem}
+#passed,#link{grid-column:1/-1;font-size:.9rem}
 @media(orientation:landscape){
 #play #new,#play #tag,#play #turn,#play #pool,#play #msg{grid-column:1;grid-row:auto}
 #talk{order:1}
@@ -88,6 +88,7 @@ aside{width:auto;flex:0 1 300px;min-width:230px;max-height:calc(100dvh - 8px);ov
   <button id="mute">Sound: on</button>
   <h1>Ludo</h1>
   <div id="setup">
+    <button id="rejoin" hidden></button>
     <div id="modes"><button id="moff" aria-pressed="false">Offline</button><button id="mon" aria-pressed="false">Online</button></div>
     <div id="offbox" hidden>
     <p>Choose who sits in each corner.</p>
@@ -117,10 +118,11 @@ aside{width:auto;flex:0 1 300px;min-width:230px;max-height:calc(100dvh - 8px);ov
     <div id="pool" aria-label="Your rolls"></div>
     <div id="msg" aria-live="polite"></div>
     <div id="passed" role="status"></div>
+    <div id="link" role="status"></div>
     <button id="new">New game</button>
     <div id="talk" hidden><button id="mic">🎤 Talk</button> <span id="talkmsg" role="status"></span></div>
   </div>
-  <details><summary>Rules</summary>Roll a 6 to leave your yard. After a 6, roll again before moving, then play each number on any token you like. A capture or reaching home earns a bonus roll, taken at once before you play your remaining numbers. Three 6s in a row cancel each other, and you keep rolling. Star squares are safe. You need the exact number to finish. You must be able to play all your numbers, or none of them are played.</details>
+  <details><summary>Rules</summary>Roll a 6 to leave your yard. After a 6, roll again before moving, then play each number on any token you like. A capture or reaching home earns a bonus roll, taken at once before you play your remaining numbers. Three 6s in a row cancel each other, and you keep rolling. Star squares are safe. Two of your pieces on one square are a pair: they move together with even rolls only (2, 4, 6 move 1, 2, 3 squares) and can split only on a star (tap a piece, then choose one piece or the pair). No piece can jump over a pair (except on a star), though it can land on it and move off later. Only a pair can capture a pair, and a pair can’t capture a single piece. You need the exact number to finish. You must be able to play all your numbers, or none of them are played.</details>
 </aside>
 </main>
 <script src="shim.js"></script>
@@ -135,7 +137,7 @@ const DONE=[[6.3,7],[7,6.3],[7.7,7],[7,7.7]];
 const YARD=[[0,0],[9,0],[9,9],[0,9]];
 const SAFE=[0,8,13,21,26,34,39,47];
 const $=id=>document.getElementById(id),board=$('board');
-let passed='',seats=['human','cpu','cpu','cpu'],pos,turn,die=0,last=6,tn=0,room=null,me=null,db=null,remote=false,writing=false,dirty=false,sixes,pool=[],phase='roll',bonus=0,moves=[],busy=false,over=true,gen=0,els=[],layer;
+let online=null,flight=null,skipKey='',skipTimer=0,ask=null,solo=false,passed='',seats=['human','cpu','cpu','cpu'],pos,turn,die=0,last=6,tn=0,room=null,me=null,db=null,remote=false,writing=false,dirty=false,sixes,pool=[],phase='roll',bonus=0,moves=[],busy=false,over=true,gen=0,els=[],layer;
 
 function svg(tag,attrs,parent=layer){const e=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const k in attrs)e.setAttribute(k,attrs[k]);parent.appendChild(e);return e}
 function cell(x,y,fill){svg('rect',{x,y,width:1,height:1,fill,stroke:'#8d8a7c','stroke-width':.035})}
@@ -162,7 +164,10 @@ function draw(){
     els[p][t]=g;
   }}
 }
-const mine=()=>!room||(seats[turn]==='cpu'?room.host===me:room.owners[turn]===me);
+const away=id=>!!online&&!online.includes(id);
+// the first connected player stands in for an absent host and skips absent players
+const driver=()=>room.owners.find(o=>o&&!away(o));
+const mine=()=>!room||(seats[turn]==='cpu'?me===(away(room.host)?driver():room.host):room.owners[turn]===me);
 const human=()=>seats[turn]==='human'&&mine();
 const label=p=>room&&room.names[p]?`${room.names[p]} (${NAMES[p]})`:NAMES[p];
 const esc=t=>t.replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
@@ -201,6 +206,7 @@ function render(){
   sfx();
   $('talk').hidden=!room;
   const won=over&&pos[turn].every(v=>v===56),you=room&&room.owners[turn]===me?' (you)':'';
+  if(room&&room.started&&!over&&room.owners.includes(me))try{localStorage.setItem('ludo-last',JSON.stringify({code:room.code,id:me}))}catch(e){}
   $('turn').innerHTML=`<span class="dot" style="background:${COL[turn]}"></span>${esc(label(turn))}${won?' wins!':'’s turn'+you}`;
   const groups={};
   for(let p=0;p<4;p++)for(let t=0;t<4;t++){const k=coord(p,t).join();(groups[k]=groups[k]||[]).push([p,t])}
@@ -217,7 +223,7 @@ function render(){
     });
   }
   $('die').disabled=over||busy||phase!=='roll'||!human();
-  $('pool').innerHTML=pool.map(v=>`<button data-v="${v}" aria-pressed="${phase==='move'&&v===die}" ${over||busy||phase!=='move'||!human()||!usable(v).length?'disabled':''}>${v}</button>`).join('');
+  $('pool').innerHTML=pool.map(v=>`<button data-v="${v}" aria-pressed="${phase==='move'&&v===die}" ${over||busy||phase!=='move'||!human()||!usable(v).length?'disabled':''}>${v}</button>`).join('')+(ask!==null&&phase==='move'&&!busy&&!over&&human()?`<button data-move="one">1 piece: ${die}</button><button data-move="pair">Pair: ${die/2}</button>`:'');
   push();
 }
 function face(n){last=n;const map=[[],[4],[0,8],[0,4,8],[0,2,6,8],[0,2,4,6,8],[0,2,3,5,6,8]];$('die').innerHTML=[...Array(9)].map((_,i)=>`<i class="${map[n].includes(i)?'on':''}"></i>`).join('')}
@@ -225,11 +231,12 @@ const say=m=>{$('msg').textContent=m;push()};
 function later(f,ms){const g=gen;setTimeout(()=>{if(g===gen)f()},ms)}
 
 function begin(){
-  die=0;moves=[];pool=[];phase='roll';sixes=0;
+  die=0;moves=[];pool=[];phase='roll';sixes=0;ask=null;flight=null;
   tn++;
   render();
   if(seats[turn]==='cpu'){say('Computer is rolling…');if(mine())later(roll,700)}
   else{say('Roll the die.');if(mine())$('die').focus({preventScroll:true})}
+  if(room)watch();
 }
 function next(){do turn=(turn+1)%4;while(seats[turn]==='off');bonus=0;begin()}
 function finishTurn(){if(bonus>0){bonus--;begin()}else next()}
@@ -237,19 +244,49 @@ function bonusRoll(){ // taken at once; unused numbers are kept
   phase='roll';die=0;moves=[];sixes=0;render();say('Bonus roll! Roll the die.');
   if(seats[turn]==='cpu')later(roll,800);
 }
+/* Pairs: two pieces of one colour on a track square move together, half the roll (even rolls only).
+   They can split only on a star, nobody can pass over them, and only a pair can capture a pair. */
+const square=(p,n)=>(p*13+n)%52;
+function mate(p,t){
+  const s=pos[p][t];if(s<0||s>50)return -1;
+  const g=[0,1,2,3].filter(u=>pos[p][u]===s),i=g.indexOf(t),u=g[i^1];return u===undefined?-1:u;
+}
+function blocked(p,s,k,moving){
+  for(let n=s+1;n<s+k&&n<=50;n++){const sq=square(p,n);if(SAFE.includes(sq))continue; // pairs on stars don't block
+    for(let q=0;q<4;q++)if(seats[q]!=='off'&&pos[q].filter((r,u)=>r>=0&&r<=50&&square(q,r)===sq&&!(q===p&&moving.includes(u))).length>1)return true;}
+  return false;
+}
+// every way piece t of the current player can use roll v
+function variants(t,v){
+  const s=pos[turn][t],out=[];
+  if(s<0)return v===6?[{t,ids:[t],to:0}]:out;
+  const add=(ids,k)=>{if(s+k<=56&&!blocked(turn,s,k,ids))out.push({t,ids,to:s+k})};
+  let m=mate(turn,t);
+  // on a star any piece with company can take a partner, including the odd third one
+  if(m<0&&s<=50&&SAFE.includes(square(turn,s)))m=[0,1,2,3].find(u=>u!==t&&pos[turn][u]===s)??-1;
+  if(m>=0&&v%2===0)add([t,m],v/2);
+  if(m<0||SAFE.includes(square(turn,s)))add([t],v);
+  return out;
+}
+// singles capture only singles, and pairs capture only pairs
+function hits(p,sq,isPair){
+  const all=rivals(p,sq);
+  return [0,1,2,3].flatMap(q=>{const g=all.filter(h=>h[0]===q),odd=g.length%2;return isPair?g.slice(0,g.length-odd):g.slice(g.length-odd)});
+}
 // All-or-nothing: a move is allowed only if every number held can still be played after it.
-// A capture or a token reaching home stops the search, because a bonus roll follows.
-const legal=v=>[0,1,2,3].filter(t=>{const s=pos[turn][t];return s<0?v===6:s+v<=56});
-function keepsAll(t,v,held){
+// A capture or a piece reaching home stops the search, because a bonus roll follows.
+function keepsAll(m,v,held){
   const rest=[...held];rest.splice(rest.indexOf(v),1);
-  const s=pos[turn][t],n=s<0?0:s+v,sq=(turn*13+n)%52;pos[turn][t]=n;
+  const before=[...pos[turn]];m.ids.forEach(u=>pos[turn][u]=m.to);
   let ok;
   if(pos[turn].every(x=>x===56))ok=!rest.length;
-  else if(!rest.length||n===56||(n<=50&&!SAFE.includes(sq)&&rivals(turn,sq).length))ok=true;
-  else ok=[...new Set(rest)].some(w=>legal(w).some(u=>keepsAll(u,w,rest)));
-  pos[turn][t]=s;return ok;
+  else if(!rest.length||m.to===56||(m.to<=50&&!SAFE.includes(square(turn,m.to))&&hits(turn,square(turn,m.to),m.ids.length>1).length))ok=true;
+  else ok=[...new Set(rest)].some(w=>[0,1,2,3].some(u=>variants(u,w).some(n=>keepsAll(n,w,rest))));
+  pos[turn]=before;return ok;
 }
-function usable(v){return legal(v).filter(t=>keepsAll(t,v,pool))}
+const playable=(t,v)=>variants(t,v).filter(m=>keepsAll(m,v,pool));
+function usable(v){return [0,1,2,3].filter(t=>playable(t,v).length)}
+const canSplit=()=>usable(die).some(t=>playable(t,die).length>1);
 function roll(){
   if(phase!=='roll'||busy||over||!mine())return;
   const v=1+Math.floor(Math.random()*6);
@@ -266,7 +303,7 @@ function choose(){
   if(!open.includes(die))die=open[0];
   moves=usable(die);render();
   if(seats[turn]==='cpu'){const t=best();render();say(`Computer plays ${die}.`);later(()=>pick(turn,t,true),700)}
-  else if(open.length===1&&moves.every(t=>pos[turn][t]===pos[turn][moves[0]])){const t=moves[0];later(()=>pick(turn,t),350)}
+  else if(open.length===1&&!canSplit()&&moves.every(t=>pos[turn][t]===pos[turn][moves[0]])){const t=moves[0];later(()=>pick(turn,t),350)}
   else say(open.length>1?'Choose a number, then tap a highlighted token.':'Tap a highlighted token.');
 }
 function rivals(p,sq){const out=[];for(let q=0;q<4;q++)if(q!==p&&seats[q]!=='off')pos[q].forEach((s,t)=>{if(s>=0&&s<51&&(q*13+s)%52===sq)out.push([q,t])});return out}
@@ -278,32 +315,41 @@ function danger(p,s){
   }));
 }
 function best(){
-  const score=t=>{const s=pos[turn][t],n=s<0?0:s+die;let v=n;
+  const score=m=>{const s=pos[turn][m.t],n=m.to;let v=n;
     if(s<0)v+=60;
     if(n===56)v+=80;else if(n>50&&s<=50)v+=40;
-    if(n<=50){const sq=(turn*13+n)%52;if(SAFE.includes(sq))v+=25;else if(rivals(turn,sq).length)v+=100}
+    if(n<=50){const sq=square(turn,n);if(SAFE.includes(sq))v+=25;else if(hits(turn,sq,m.ids.length>1).length)v+=100;else if(pos[turn].includes(n))v+=35}
     if(danger(turn,s))v+=30;
     if(danger(turn,n))v-=45;
     return v};
   let top=null;
-  for(const v of new Set(pool)){die=v;for(const t of usable(v)){const sc=score(t);if(!top||sc>top.sc)top={sc,v,t}}}
-  die=top.v;moves=usable(die);return top.t;
+  for(const v of new Set(pool))for(let t=0;t<4;t++)for(const m of playable(t,v)){const sc=score(m);if(!top||sc>top.sc)top={sc,v,m}}
+  die=top.v;moves=usable(die);solo=top.m.ids.length===1;return top.m.t;
 }
-function pick(p,t,cpu){
+function pick(p,t,cpu,choice){
   if(busy||over||!mine()||p!==turn||!moves.includes(t)||(seats[p]==='cpu'&&!cpu))return;
+  const opts=playable(t,die);
+  if(opts.length>1&&!cpu){ // never assume: the player chooses one piece or the pair
+    if(!choice){ask=t;render();say('Move one piece or the pair?');return}
+    solo=choice==='one';
+  }
+  const m=opts.length>1?opts.find(o=>(o.ids.length===1)===solo):opts[0];
+  if(!m)return;
   if(document.activeElement&&board.contains(document.activeElement))document.activeElement.blur?.();
-  busy=true;const d=die;let left=pos[p][t]<0?1:d;
-  pool.splice(pool.indexOf(d),1);moves=[];
+  busy=true;solo=false;ask=null;let left=pos[p][t]<0?1:m.to-pos[p][t];
+  pool.splice(pool.indexOf(die),1);moves=[];
+  flight={p,ids:m.ids,to:m.to};
   render();
   (function step(){
-    pos[p][t]++;render();
+    m.ids.forEach(u=>pos[p][u]++);render();
     if(--left>0)return later(step,150);
-    later(()=>land(p,t),200);
+    later(()=>land(p,m.ids),200);
   })();
 }
-function land(p,t){
-  const s=pos[p][t];let extra=false,note='';
-  if(s<=50){const sq=(p*13+s)%52;if(!SAFE.includes(sq)){const hit=rivals(p,sq);hit.forEach(([q,u])=>pos[q][u]=-1);if(hit.length){extra=true;note=`${label(p)} captured ${label(hit[0][0])}!`}}}
+function land(p,ids){
+  flight=null;
+  const s=pos[p][ids[0]];let extra=false,note='';
+  if(s<=50){const sq=square(p,s);if(!SAFE.includes(sq)){const hit=hits(p,sq,ids.length>1);hit.forEach(([q,u])=>pos[q][u]=-1);if(hit.length){extra=true;note=`${label(p)} captured ${label(hit[0][0])}!`}}}
   if(s===56){extra=true;note=`${label(p)} got a token home.`}
   if(pos[p].every(v=>v===56)){over=true;render();say('Leave or start a new game to play again.');return}
   render();if(note)say(note);
@@ -320,7 +366,7 @@ $('start').onclick=()=>{
   $('setup').hidden=true;$('play').hidden=false;begin();
 };
 $('new').onclick=()=>leave();
-$('pool').onclick=e=>{const b=e.target.closest('button');if(!b||busy||over||phase!=='move'||!human())return;die=+b.dataset.v;moves=usable(die);render()};
+$('pool').onclick=e=>{const b=e.target.closest('button');if(!b||busy||over||phase!=='move'||!human())return;if(b.dataset.move){pick(turn,ask,false,b.dataset.move);return}die=+b.dataset.v;ask=null;moves=usable(die);render()};
 const muteLabel=()=>$('mute').textContent=muted?'Sound: off':'Sound: on';
 $('mute').onclick=()=>{muted=!muted;muteLabel();try{localStorage.setItem('ludo-muted',muted?'1':'0')}catch(e){}};
 muteLabel();
@@ -332,12 +378,13 @@ const show=id=>['setup','lobby','play'].forEach(x=>$(x).hidden=x!==id);
 const note=m=>$('net').textContent=m;
 const fail=()=>note('Couldn’t save to the room. Check your connection and try again.');
 function leave(){
+  presence('');online=null;flight=null;clearTimeout(skipTimer);skipKey='';
   gen++;if(room)room.unsub.forEach(f=>f());room=null;dirty=false;over=true;render();
-  $('new').textContent='New game';$('tag').textContent='';show('setup');
+  $('new').textContent='New game';$('tag').textContent='';$('link').textContent='';show('setup');rejoinOffer();
 }
 function pack(){return{host:room.host,owners:room.owners,names:room.names,seats,started:room.started,by:me,
-  s:JSON.stringify({pos,turn,pool,phase,sixes,bonus,die,moves,busy,over,last,rolls,tn,passed,msg:$('msg').textContent})}}
-function push(){if(room&&room.started&&!remote){dirty=true;flush()}}
+  s:JSON.stringify({pos,turn,pool,phase,sixes,bonus,die,moves,busy,over,last,rolls,tn,passed,flight,msg:$('msg').textContent})}}
+function push(){if(room&&room.started&&!room.stale&&!remote){dirty=true;flush()}}
 async function flush(){
   if(writing)return;writing=true;
   try{while(dirty&&room){dirty=false;await room.ref.set(pack())}}catch(e){fail();$('msg').textContent='Connection problem. Moves aren’t being shared.'}
@@ -356,23 +403,72 @@ function lobby(){
 }
 function onRoom(snap){
   if(!room||!snap.exists)return;const d=snap.data();
-  if(room.started&&d.by===me)return;
-  const first=!room.started;
+  if(room.started&&!room.stale&&d.by===me)return;
+  const first=!room.started||room.stale;
   room.host=d.host;room.owners=[...d.owners];room.names=[...d.names];seats=[...d.seats];
   if(!d.started){lobby();return}
   if(!room.owners.includes(me)){leave();note('That game has already started.');return}
   const g=JSON.parse(d.s);
-  remote=true;gen++;dirty=false;room.started=true;
-  ({pos,turn,pool,phase,sixes,bonus,die,moves,busy,over,last,rolls,tn,passed}=g);
+  remote=true;gen++;dirty=false;room.started=true;room.stale=false;if(first){presence('rooms/'+room.code)}
+  ({pos,turn,pool,phase,sixes,bonus,die,moves,busy,over,last,rolls,tn,passed,flight}=g);
   show('play');$('new').textContent='Leave room';
   $('tag').textContent='Room '+room.code;
   face(last);$('msg').textContent=g.msg;
   if(mine())busy=false;
   render();remote=false;
   if(mine()&&!over){
-    if(first&&phase==='move')choose();
+    if(first)resume();
     else if(phase==='roll'&&seats[turn]==='cpu')later(roll,800);
   }
+  status();watch();
+}
+// carry on from a saved state, finishing a move that was cut off halfway
+function resume(){
+  busy=false;
+  if(flight){const{p,ids,to}=flight;ids.forEach(u=>pos[p][u]=to);busy=true;land(p,ids)}
+  else if(phase==='move')choose();
+  else if(seats[turn]==='cpu')later(roll,800);
+  else render();
+}
+// skip the turn of a player who stays disconnected
+const absent=()=>room&&room.started&&!room.stale&&!over&&seats[turn]==='human'&&away(room.owners[turn])&&driver()===me;
+function watch(){
+  if(!absent()){clearTimeout(skipTimer);skipKey='';return}
+  const key=tn+':'+turn;if(key===skipKey)return;
+  clearTimeout(skipTimer);skipKey=key;
+  skipTimer=setTimeout(()=>{
+    skipKey='';if(!absent()||tn+':'+turn!==key)return;
+    gen++;
+    if(flight){const{p,ids,to}=flight;ids.forEach(u=>pos[p][u]=to);flight=null;
+      if(to<=50&&!SAFE.includes(square(p,to)))hits(p,square(p,to),ids.length>1).forEach(([q,u])=>pos[q][u]=-1)}
+    if(pos[turn].every(v=>v===56)){over=true;render();return}
+    passed=`Last pass: ${label(turn)} is offline.`;busy=false;next();watch();
+  },8000);
+}
+function status(){
+  const gone=room&&room.started?room.owners.map((o,i)=>o&&away(o)?label(i):'').filter(Boolean):[];
+  $('link').textContent=room&&room.stale?'Connection lost. Reconnecting…':gone.length?`Offline: ${gone.join(', ')}. Their turns are skipped until they rejoin.`:'';
+}
+window.onPresence=ids=>{
+  if(!room||!room.started){online=null;return}
+  if(room.stale){online=ids;return}
+  const was=!over&&mine();online=ids;
+  if(!over&&seats[turn]==='cpu'){const now=mine();if(now&&!was){gen++;resume()}else if(was&&!now)gen++}
+  status();watch();
+};
+window.onLink=up=>{
+  if(!room||!room.started)return;
+  if(!up){room.stale=true;gen++;dirty=false;busy=true;online=null;clearTimeout(skipTimer);skipKey='';render()}
+  status();
+};
+function rejoinOffer(){
+  let last;try{last=JSON.parse(localStorage.getItem('ludo-last'))}catch(e){}
+  $('rejoin').hidden=!last;if(!last)return;
+  $('rejoin').textContent=`Rejoin game ${last.code}`;
+  $('rejoin').onclick=()=>{
+    if(!db){return}
+    me=last.id;useId(last.id);$('mon').click();$('join').value=last.code;$('joinbtn').click();
+  };
 }
 function enter(code,host){
   room={code,host,owners:[null,null,null,null],names:['','','',''],started:false,unsub:[],ref:db.doc('rooms/'+code)};
@@ -407,8 +503,9 @@ $('go').onclick=()=>{
   const fill=$('fill').checked;
   if(!fill&&room.owners.filter(Boolean).length<2){$('lobbymsg').textContent='Wait for another player, or let the computer play.';return}
   seats=room.owners.map(o=>o?'human':fill?'cpu':'off');
-  room.started=true;gen++;pos=[0,1,2,3].map(()=>[-1,-1,-1,-1]);over=false;busy=false;bonus=0;passed='';
+  room.started=true;gen++;pos=[0,1,2,3].map(()=>[-1,-1,-1,-1]);over=false;busy=false;bonus=0;passed='';flight=null;
   turn=seats.findIndex(v=>v!=='off');
+  presence('rooms/'+room.code);
   room.unsub.push(room.ref.onSnapshot(onRoom));
   show('play');$('new').textContent='Leave room';$('tag').textContent='Room '+room.code;begin();
 };
@@ -423,6 +520,7 @@ $('joinbtn').onclick=async()=>{
     gen++;over=true;enter(code,d.host);
     $('pname').value=$('myname').value;
     room.unsub.push(room.ref.onSnapshot(onRoom));
+    if(!d.started&&d.host===me)room.unsub.push(db.collection('rooms/'+code+'/players').onSnapshot(seatPlayers));
   }catch(e){room=null;fail()}
 };
 $('take').onclick=()=>{
@@ -478,7 +576,7 @@ window.onVoice=async v=>{
     const [d,u]=await Promise.all([claude.use('db'),claude.use('user')]);
     me=u&&await u.id();db=d;
   }catch(e){}
-  if(db&&me){$('create').disabled=$('joinbtn').disabled=false;note('')}
+  if(db&&me){$('create').disabled=$('joinbtn').disabled=false;note('');rejoinOffer()}
   else note('Can’t reach the game server. Reload to try again.');
 })();
 </script>
