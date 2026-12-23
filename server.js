@@ -15,10 +15,29 @@ const read = p => p.split('/').length % 2
   : { data: docs.get(p) ?? null };
 const send = (ws, msg) => ws.readyState === 1 && ws.send(JSON.stringify(msg));
 const notify = p => subs.get(p)?.forEach(ws => send(ws, { path: p, ...read(p) }));
-new WebSocketServer({ server, maxPayload: 400 * 1024 }).on('connection', ws => {
+const wss = new WebSocketServer({ server, maxPayload: 400 * 1024 });
+// who is connected to each room
+const announce = room => {
+  if (!room) return;
+  const here = [...wss.clients].filter(c => c.room === room && c.readyState === 1);
+  here.forEach(c => send(c, { presence: here.map(x => x.pid) }));
+};
+setInterval(() => wss.clients.forEach(ws => {
+  if (!ws.alive) return ws.terminate();
+  ws.alive = false; ws.ping(); send(ws, { hb: 1 });
+}), 5000);
+wss.on('connection', ws => {
+  ws.alive = true;
+  ws.on('pong', () => { ws.alive = true; });
   ws.on('error', () => {});
   ws.on('message', raw => {
     let m; try { m = JSON.parse(raw); } catch { return; }
+    if (m?.op === 'hello') {
+      const old = ws.room;
+      ws.room = VALID.test(m.path) ? m.path : ''; ws.pid = String(m.id).slice(0, 24);
+      announce(old); if (ws.room !== old) announce(ws.room);
+      return;
+    }
     if (!m || typeof m.path !== 'string' || !VALID.test(m.path)) return;
     if (m.op === 'voice') { // relayed to the others in the room, never stored
       const d = m.data, now = Date.now();
@@ -44,6 +63,6 @@ new WebSocketServer({ server, maxPayload: 400 * 1024 }).on('connection', ws => {
     }
     if (m.op === 'unsub') subs.get(m.path)?.delete(ws);
   });
-  ws.on('close', () => subs.forEach(s => s.delete(ws)));
+  ws.on('close', () => { subs.forEach(s => s.delete(ws)); announce(ws.room); });
 });
 server.listen(process.env.PORT || 3000, () => console.log('Ludo running on port ' + server.address().port));
