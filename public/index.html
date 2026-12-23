@@ -69,6 +69,7 @@ aside{width:auto;flex:0 1 300px;min-width:230px;max-height:calc(100dvh - 8px);ov
 <main>
 <svg id="board" viewBox="0 0 15 15" aria-label="Ludo board"></svg>
 <aside>
+  <button id="mute" style="float:right;padding:2px 10px">Sound: on</button>
   <h1>Ludo</h1>
   <div id="setup">
     <p>Choose who sits in each corner.</p>
@@ -96,7 +97,6 @@ aside{width:auto;flex:0 1 300px;min-width:230px;max-height:calc(100dvh - 8px);ov
     <div id="msg" aria-live="polite"></div>
     <button id="new">New game</button>
   </div>
-  <button id="mute">Sound: on</button>
   <details><summary>Rules</summary>Roll a 6 to leave your yard. After a 6, roll again before moving, then play each number on any token you like. A capture or reaching home earns another roll. Three 6s in a row loses the turn. Star squares are safe. You need the exact number to finish.</details>
 </aside>
 </main>
