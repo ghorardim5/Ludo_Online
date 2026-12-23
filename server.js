@@ -15,11 +15,20 @@ const read = p => p.split('/').length % 2
   : { data: docs.get(p) ?? null };
 const send = (ws, msg) => ws.readyState === 1 && ws.send(JSON.stringify(msg));
 const notify = p => subs.get(p)?.forEach(ws => send(ws, { path: p, ...read(p) }));
-new WebSocketServer({ server, maxPayload: 16 * 1024 }).on('connection', ws => {
+new WebSocketServer({ server, maxPayload: 400 * 1024 }).on('connection', ws => {
   ws.on('error', () => {});
   ws.on('message', raw => {
     let m; try { m = JSON.parse(raw); } catch { return; }
     if (!m || typeof m.path !== 'string' || !VALID.test(m.path)) return;
+    if (m.op === 'voice') { // relayed to the others in the room, never stored
+      const d = m.data, now = Date.now();
+      if (!subs.get(m.path)?.has(ws) || now - (ws.lastVoice || 0) < 1500) return;
+      if (typeof d?.audio !== 'string' || !/^audio\//.test(d.type)) return;
+      ws.lastVoice = now;
+      subs.get(m.path).forEach(o => o !== ws && send(o, { path: m.path, voice: d }));
+      return;
+    }
+    if (raw.length > 16 * 1024) return;
     if (m.op === 'get') send(ws, { n: m.n, ...read(m.path) });
     if (m.op === 'set' && m.path.split('/').length % 2 === 0) {
       if (!docs.has(m.path) && docs.size >= 5000) docs.delete(docs.keys().next().value);
