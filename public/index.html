@@ -41,6 +41,7 @@ input{font:inherit;color:var(--ink);background:var(--panel);border:2px solid var
 @keyframes dash{to{stroke-dashoffset:-.8}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 [hidden]{display:none!important}
+#board{border:0!important;border-radius:0!important;background:transparent!important}
 #modes{display:flex;gap:8px;margin:8px 0}
 #modes button{flex:1;font-weight:800}
 #modes button[aria-pressed="true"]{background:#f2b705;border-color:#17302b;color:#17302b}
@@ -82,7 +83,7 @@ aside{width:auto;flex:0 1 300px;min-width:230px;max-height:calc(100dvh - 8px);ov
 </head>
 <body>
 <main>
-<svg id="board" viewBox="0 0 15 15" aria-label="Ludo board"></svg>
+<svg id="board" viewBox="1.136 1.136 12.728 12.728" aria-label="Ludo board"></svg>
 <aside>
   <button id="mute">Sound: on</button>
   <h1>Ludo</h1>
@@ -134,19 +135,20 @@ const DONE=[[6.3,7],[7,6.3],[7.7,7],[7,7.7]];
 const YARD=[[0,0],[9,0],[9,9],[0,9]];
 const SAFE=[0,8,13,21,26,34,39,47];
 const $=id=>document.getElementById(id),board=$('board');
-let passed='',seats=['human','cpu','cpu','cpu'],pos,turn,die=0,last=6,tn=0,room=null,me=null,db=null,remote=false,writing=false,dirty=false,sixes,pool=[],phase='roll',bonus=0,moves=[],busy=false,over=true,gen=0,els=[];
+let passed='',seats=['human','cpu','cpu','cpu'],pos,turn,die=0,last=6,tn=0,room=null,me=null,db=null,remote=false,writing=false,dirty=false,sixes,pool=[],phase='roll',bonus=0,moves=[],busy=false,over=true,gen=0,els=[],layer;
 
-function svg(tag,attrs,parent=board){const e=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const k in attrs)e.setAttribute(k,attrs[k]);parent.appendChild(e);return e}
+function svg(tag,attrs,parent=layer){const e=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const k in attrs)e.setAttribute(k,attrs[k]);parent.appendChild(e);return e}
 function cell(x,y,fill){svg('rect',{x,y,width:1,height:1,fill,stroke:'#8d8a7c','stroke-width':.035})}
 function draw(){
+  layer=svg('g',{transform:'rotate(45 7.5 7.5)'},board);
   YARD.forEach(([x,y],p)=>{
     svg('rect',{x,y,width:6,height:6,fill:COL[p]});
-    svg('rect',{x:x+.9,y:y+.9,width:4.2,height:4.2,rx:.6,fill:'#fbf8ee'});
-    for(let t=0;t<4;t++){const[a,b]=yardSpot(p,t);svg('circle',{cx:a+.5,cy:b+.5,r:.55,fill:COL[p],opacity:.25})}
+    svg('polygon',{points:['5,5 5,1.9 1.9,5','10,5 10,1.9 13.1,5','10,10 10,13.1 13.1,10','5,10 5,13.1 1.9,10'][p],fill:'#fbf8ee',stroke:'#fbf8ee','stroke-width':.5,'stroke-linejoin':'round'});
+    for(let t=0;t<4;t++){const[a,b]=yardSpot(p,t);svg('circle',{cx:a+.5,cy:b+.5,r:.48,fill:COL[p],opacity:.25})}
   });
   TRACK.forEach(([x,y],i)=>{
     cell(x,y,i%13==0?COL[i/13]:'#fbf8ee');
-    if(SAFE.includes(i)){const s=svg('text',{x:x+.5,y:y+.82,'text-anchor':'middle','font-size':.9,fill:i%13==0?'#fff':'#8d8a7c'});s.textContent='★'}
+    if(SAFE.includes(i)){const s=svg('text',{x:x+.5,y:y+.82,'text-anchor':'middle','font-size':.9,transform:`rotate(-45 ${x+.5} ${y+.5})`,fill:i%13==0?'#fff':'#8d8a7c'});s.textContent='★'}
   });
   LANE.forEach((f,p)=>{for(let i=0;i<5;i++)cell(...f(i),COL[p])});
   ['6,6 6,9','6,6 9,6','9,6 9,9','6,9 9,9'].forEach((s,p)=>svg('polygon',{points:s+' 7.5,7.5',fill:COL[p],stroke:'#fbf8ee','stroke-width':.08}));
@@ -186,7 +188,12 @@ function sfx(){
   else if(now.pos.some((v,i)=>v<0&&was.pos[i]>=0)&&now.pos.some(v=>v>=0))notes([330,220,110],.09,.18,'sawtooth');
   else if(now.pos.some((v,i)=>moved(i)&&v>=0))tone(520,0,.06);
 }
-function yardSpot(p,t){return[YARD[p][0]+1.5+(t%2)*2,YARD[p][1]+1.5+(t>>1)*2]}
+// 2x2 on screen in the middle of each yard triangle, converted back to unrotated board squares
+function yardSpot(p,t){
+  const[cx,cy]=[[0,-4.95],[4.95,0],[0,4.95],[-4.95,0]][p];
+  const sx=cx+(t%2?.52:-.52),sy=cy+(t>1?.52:-.52),k=Math.SQRT1_2;
+  return[7+k*(sx+sy),7+k*(sy-sx)];
+}
 function coord(p,t){const s=pos[p][t];if(s<0)return yardSpot(p,t);if(s<51)return TRACK[(p*13+s)%52];if(s<56)return LANE[p](s-51);return DONE[p].map(v=>v)}
 function render(){
   $('passed').textContent=passed;
@@ -199,14 +206,14 @@ function render(){
   for(let p=0;p<4;p++)for(let t=0;t<4;t++){const k=coord(p,t).join();(groups[k]=groups[k]||[]).push([p,t])}
   for(const k in groups){const g=groups[k],[x,y]=k.split(',').map(Number);
     g.forEach(([p,t],i)=>{
-      const n=g.length,off=n>1?[(i%2-.5)*.4,(Math.floor(i/2)%2-.5)*.4]:[0,0];
+      const n=g.length,off=n>1&&pos[p][t]>=0?[(i%2-.5)*.4,(Math.floor(i/2)%2-.5)*.4]:[0,0];
       const el=els[p][t],can=!busy&&!over&&p===turn&&human()&&moves.includes(t);
       el.style.display=seats[p]==='off'?'none':'';
-      el.setAttribute('transform',`translate(${x+.5+off[0]} ${y+.5+off[1]}) scale(${n>1?.75:1})`);
+      el.setAttribute('transform',`translate(${x+.5+off[0]} ${y+.5+off[1]}) rotate(-45) scale(${n>1&&pos[p][t]>=0?.75:1})`);
       el.classList.toggle('can',can);
       el.setAttribute('tabindex',can?0:-1);
       el.setAttribute('aria-label',`${NAMES[p]} token ${t+1}`);
-      if(can)board.appendChild(el);
+      if(can)layer.appendChild(el);
     });
   }
   $('die').disabled=over||busy||phase!=='roll'||!human();
