@@ -223,7 +223,7 @@ function render(){
     });
   }
   $('die').disabled=over||busy||phase!=='roll'||!human();
-  $('pool').innerHTML=pool.map(v=>`<button data-v="${v}" aria-pressed="${phase==='move'&&v===die}" ${over||busy||phase!=='move'||!human()||!usable(v).length?'disabled':''}>${v}</button>`).join('')+(ask!==null&&phase==='move'&&!busy&&!over&&human()?`<button data-move="one">1 piece: ${die}</button><button data-move="pair">Pair: ${die/2}</button>`:'');
+  $('pool').innerHTML=pool.map(v=>`<button data-v="${v}" aria-pressed="${phase==='move'&&v===die}" ${over||busy||phase!=='move'||!human()||!usable(v).length?'disabled':''}>${v}</button>`).join('')+(ask!==null&&phase==='move'&&!busy&&!over&&human()?playable(ask,die).map(o=>o.ids.length>1?`<button data-move="pair">Pair: ${die/2}</button>`:`<button data-move="one">1 piece: ${die}</button>`).join('')+(canSkip(ask)?'<button data-move="skip">Skip</button>':''):'');
   push();
 }
 function face(n){last=n;const map=[[],[4],[0,8],[0,4,8],[0,2,6,8],[0,2,4,6,8],[0,2,3,5,6,8]];$('die').innerHTML=[...Array(9)].map((_,i)=>`<i class="${map[n].includes(i)?'on':''}"></i>`).join('')}
@@ -287,6 +287,13 @@ function keepsAll(m,v,held){
 const playable=(t,v)=>variants(t,v).filter(m=>keepsAll(m,v,pool));
 function usable(v){return [0,1,2,3].filter(t=>playable(t,v).length)}
 const canSplit=()=>usable(die).some(t=>playable(t,die).length>1);
+// two or more pieces on a star with an even number: the player always decides, never the game
+const starChoice=t=>{const n=pos[turn][t];return die%2===0&&n>=0&&n<=50&&SAFE.includes(square(turn,n))&&pos[turn].filter(x=>x===n).length>1&&playable(t,die).length>0};
+// skipping is offered only when moving this pair is the one move left
+function canSkip(t){
+  const opts=playable(t,die);
+  return opts.length===1&&opts[0].ids.length===2&&pool.every(v=>v===die||!usable(v).length)&&usable(die).every(u=>pos[turn][u]===pos[turn][t]);
+}
 function roll(){
   if(phase!=='roll'||busy||over||!mine())return;
   const v=1+Math.floor(Math.random()*6);
@@ -303,7 +310,8 @@ function choose(){
   if(!open.includes(die))die=open[0];
   moves=usable(die);render();
   if(seats[turn]==='cpu'){const t=best();render();say(`Computer plays ${die}.`);later(()=>pick(turn,t,true),700)}
-  else if(open.length===1&&!canSplit()&&moves.every(t=>pos[turn][t]===pos[turn][moves[0]])){const t=moves[0];later(()=>pick(turn,t),350)}
+  else if(open.length===1&&moves.length&&moves.every(u=>starChoice(u)&&pos[turn][u]===pos[turn][moves[0]])){ask=moves[0];render();say('Move your pieces on the star, or choose another option.')}
+  else if(open.length===1&&!canSplit()&&!moves.some(starChoice)&&moves.every(t=>pos[turn][t]===pos[turn][moves[0]])){const t=moves[0];later(()=>pick(turn,t),350)}
   else say(open.length>1?'Choose a number, then tap a highlighted token.':'Tap a highlighted token.');
 }
 function rivals(p,sq){const out=[];for(let q=0;q<4;q++)if(q!==p&&seats[q]!=='off')pos[q].forEach((s,t)=>{if(s>=0&&s<51&&(q*13+s)%52===sq)out.push([q,t])});return out}
@@ -329,7 +337,7 @@ function best(){
 function pick(p,t,cpu,choice){
   if(busy||over||!mine()||p!==turn||!moves.includes(t)||(seats[p]==='cpu'&&!cpu))return;
   const opts=playable(t,die);
-  if(opts.length>1&&!cpu){ // never assume: the player chooses one piece or the pair
+  if(!cpu&&(opts.length>1||starChoice(t))){ // never assume: the player chooses one piece or the pair
     if(!choice){ask=t;render();say('Move one piece or the pair?');return}
     solo=choice==='one';
   }
@@ -366,7 +374,8 @@ $('start').onclick=()=>{
   $('setup').hidden=true;$('play').hidden=false;begin();
 };
 $('new').onclick=()=>leave();
-$('pool').onclick=e=>{const b=e.target.closest('button');if(!b||busy||over||phase!=='move'||!human())return;if(b.dataset.move){pick(turn,ask,false,b.dataset.move);return}die=+b.dataset.v;ask=null;moves=usable(die);render()};
+$('pool').onclick=e=>{const b=e.target.closest('button');if(!b||busy||over||phase!=='move'||!human())return;if(b.dataset.move==='skip'){if(!canSkip(ask))return;passed=`Last pass: ${label(turn)} chose to skip ${pool.join(', ')}.`;pool=[];ask=null;moves=[];finishTurn();return}
+  if(b.dataset.move){pick(turn,ask,false,b.dataset.move);return}die=+b.dataset.v;ask=null;moves=usable(die);render()};
 const muteLabel=()=>$('mute').textContent=muted?'Sound: off':'Sound: on';
 $('mute').onclick=()=>{muted=!muted;muteLabel();try{localStorage.setItem('ludo-muted',muted?'1':'0')}catch(e){}};
 muteLabel();
