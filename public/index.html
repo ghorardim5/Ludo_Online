@@ -41,6 +41,9 @@ input{font:inherit;color:var(--ink);background:var(--panel);border:2px solid var
 @keyframes dash{to{stroke-dashoffset:-.8}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 [hidden]{display:none!important}
+#modes{display:flex;gap:8px;margin:8px 0}
+#modes button{flex:1;font-weight:800}
+#modes button[aria-pressed="true"]{background:#f2b705;border-color:#17302b;color:#17302b}
 #board,#board *{outline:none!important;-webkit-tap-highlight-color:transparent}
 #board .tok:focus-visible .ring{stroke:#f2b705;stroke-width:.14}
 /* board-first layout */
@@ -84,14 +87,19 @@ aside{width:auto;flex:0 1 300px;min-width:230px;max-height:calc(100dvh - 8px);ov
   <button id="mute">Sound: on</button>
   <h1>Ludo</h1>
   <div id="setup">
+    <div id="modes"><button id="moff" aria-pressed="false">Offline</button><button id="mon" aria-pressed="false">Online</button></div>
+    <div id="offbox" hidden>
     <p>Choose who sits in each corner.</p>
     <div id="seats"></div>
     <p id="err" role="alert"></p>
     <button id="start">Play on this screen</button>
-    <p>Or play online with friends.</p>
+    </div>
+    <div id="onbox" hidden>
+    <p>Play online with friends.</p>
     <p><input id="myname" maxlength="16" placeholder="Your name" aria-label="Your name"> <select id="mycolor" aria-label="Your color"></select> <button id="create" disabled>Create room</button></p>
     <p><input id="join" maxlength="5" placeholder="Room code" aria-label="Room code"> <button id="joinbtn" disabled>Join room</button></p>
     <p id="net" role="status">Connecting to online play…</p>
+    </div>
   </div>
   <div id="lobby" hidden>
     <p>Room code</p><div id="code"></div>
@@ -363,6 +371,8 @@ function enter(code,host){
   room={code,host,owners:[null,null,null,null],names:['','','',''],started:false,unsub:[],ref:db.doc('rooms/'+code)};
   note('');
 }
+const mode=online=>{$('offbox').hidden=online;$('onbox').hidden=!online;$('mon').setAttribute('aria-pressed',online);$('moff').setAttribute('aria-pressed',!online)};
+$('moff').onclick=()=>mode(false);$('mon').onclick=()=>mode(true);
 options($('mycolor'),[0,1,2,3]);
 const clean=v=>String(v||'').trim().slice(0,16);
 const lobbyDoc=()=>({host:room.host,owners:room.owners,names:room.names,seats,started:false,by:me});
