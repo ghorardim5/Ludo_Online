@@ -29,7 +29,8 @@ button:disabled{opacity:.45;cursor:default}
 #pool button{min-width:46px;font-weight:800}
 #pool button[aria-pressed="true"]{background:#f2b705;border-color:#17302b;color:#17302b}
 #pool button:disabled{opacity:1}
-input{font:inherit;color:var(--ink);background:var(--panel);border:2px solid var(--line);border-radius:10px;padding:8px;width:9em;text-transform:uppercase}
+input{font:inherit;color:var(--ink);background:var(--panel);border:2px solid var(--line);border-radius:10px;padding:8px;width:9em}
+#join{text-transform:uppercase}
 #code{font-size:2.4rem;font-weight:800;letter-spacing:.15em;user-select:all}
 #turn{font-weight:800;font-size:1.4rem}
 #msg{min-height:3em;margin:4px 0 12px}
@@ -74,14 +75,17 @@ aside{width:auto;flex:0 1 300px;min-width:230px;max-height:calc(100dvh - 8px);ov
     <div id="seats"></div>
     <p id="err" role="alert"></p>
     <button id="start">Play on this screen</button>
-    <p>Or play online. “Player” corners are filled by people who join.</p>
-    <button id="create" disabled>Create room</button>
+    <p>Or play online with friends.</p>
+    <p><input id="myname" maxlength="16" placeholder="Your name" aria-label="Your name"> <select id="mycolor" aria-label="Your color"></select> <button id="create" disabled>Create room</button></p>
     <p><input id="join" maxlength="5" placeholder="Room code" aria-label="Room code"> <button id="joinbtn" disabled>Join room</button></p>
     <p id="net" role="status">Connecting to online play…</p>
   </div>
   <div id="lobby" hidden>
     <p>Room code</p><div id="code"></div>
     <div id="who"></div>
+    <div id="pickbox" hidden><input id="pname" maxlength="16" placeholder="Your name" aria-label="Your name"> <select id="pcolor" aria-label="Your color"></select> <button id="take">Join game</button></div>
+    <p id="lobbymsg" role="status"></p>
+    <label id="fillbox"><input type="checkbox" id="fill" style="width:auto"> Computer plays the unused colors</label><br>
     <button id="go">Start game</button> <button id="leave">Leave room</button>
   </div>
   <div id="play" hidden>
@@ -135,11 +139,13 @@ function draw(){
 }
 const mine=()=>!room||(seats[turn]==='cpu'?room.host===me:room.owners[turn]===me);
 const human=()=>seats[turn]==='human'&&mine();
+const label=p=>room&&room.names[p]?`${room.names[p]} (${NAMES[p]})`:NAMES[p];
+const esc=t=>t.replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 function yardSpot(p,t){return[YARD[p][0]+1.5+(t%2)*2,YARD[p][1]+1.5+(t>>1)*2]}
 function coord(p,t){const s=pos[p][t];if(s<0)return yardSpot(p,t);if(s<51)return TRACK[(p*13+s)%52];if(s<56)return LANE[p](s-51);return DONE[p].map(v=>v)}
 function render(){
   const won=over&&pos[turn].every(v=>v===56),you=room&&room.owners[turn]===me?' (you)':'';
-  $('turn').innerHTML=`<span class="dot" style="background:${COL[turn]}"></span>${NAMES[turn]}${won?' wins!':'’s turn'+you}`;
+  $('turn').innerHTML=`<span class="dot" style="background:${COL[turn]}"></span>${esc(label(turn))}${won?' wins!':'’s turn'+you}`;
   const groups={};
   for(let p=0;p<4;p++)for(let t=0;t<4;t++){const k=coord(p,t).join();(groups[k]=groups[k]||[]).push([p,t])}
   for(const k in groups){const g=groups[k],[x,y]=k.split(',').map(Number);
@@ -225,8 +231,8 @@ function pick(p,t,cpu){
 }
 function land(p,t){
   const s=pos[p][t];let extra=false,note='';
-  if(s<=50){const sq=(p*13+s)%52;if(!SAFE.includes(sq)){const hit=rivals(p,sq);hit.forEach(([q,u])=>pos[q][u]=-1);if(hit.length){extra=true;note=`${NAMES[p]} captured ${NAMES[hit[0][0]]}!`}}}
-  if(s===56){extra=true;note=`${NAMES[p]} got a token home.`}
+  if(s<=50){const sq=(p*13+s)%52;if(!SAFE.includes(sq)){const hit=rivals(p,sq);hit.forEach(([q,u])=>pos[q][u]=-1);if(hit.length){extra=true;note=`${label(p)} captured ${label(hit[0][0])}!`}}}
+  if(s===56){extra=true;note=`${label(p)} got a token home.`}
   if(extra)bonus++;
   if(pos[p].every(v=>v===56)){over=true;render();say('Leave or start a new game to play again.');return}
   render();if(note)say(note);
@@ -255,7 +261,7 @@ function leave(){
   gen++;if(room)room.unsub.forEach(f=>f());room=null;dirty=false;over=true;render();
   $('new').textContent='New game';$('tag').textContent='';show('setup');
 }
-function pack(){return{host:room.host,owners:room.owners,seats,started:room.started,by:me,
+function pack(){return{host:room.host,owners:room.owners,names:room.names,seats,started:room.started,by:me,
   s:JSON.stringify({pos,turn,pool,phase,sixes,bonus,die,moves,busy,over,last,tn,msg:$('msg').textContent})}}
 function push(){if(room&&room.started&&!remote){dirty=true;flush()}}
 async function flush(){
@@ -263,22 +269,29 @@ async function flush(){
   try{while(dirty&&room){dirty=false;await room.ref.set(pack())}}catch(e){fail();$('msg').textContent='Connection problem. Moves aren’t being shared.'}
   writing=false;
 }
+const options=(el,free)=>{const old=el.value;el.replaceChildren(...free.map(i=>new Option(NAMES[i],i)));if(free.includes(+old)&&old!=='')el.value=old};
 function lobby(){
-  show('lobby');$('code').textContent=room.code;$('go').hidden=room.host!==me;
-  $('who').replaceChildren(...seats.map((v,i)=>{const p=document.createElement('p');
-    p.textContent=NAMES[i]+': '+(v==='off'?'empty':v==='cpu'?'computer':room.owners[i]===me?'you':room.owners[i]?'joined':'waiting…');return p}));
+  show('lobby');$('code').textContent=room.code;
+  const host=room.host===me,joined=room.owners.includes(me),free=[0,1,2,3].filter(i=>!room.owners[i]);
+  $('go').hidden=$('fillbox').hidden=!host;
+  $('pickbox').hidden=joined||!free.length;
+  options($('pcolor'),free);
+  $('lobbymsg').textContent=joined?(host?'Share the code, then start when everyone has joined.':'You’re in. Waiting for the host to start.'):free.length?'Choose your name and color.':'This room is full.';
+  $('who').replaceChildren(...NAMES.map((n,i)=>{const p=document.createElement('p');
+    p.textContent=n+': '+(room.owners[i]?room.names[i]+(room.owners[i]===me?' (you)':''):'open');return p}));
 }
 function onRoom(snap){
   if(!room||!snap.exists)return;const d=snap.data();
   if(room.started&&d.by===me)return;
   const first=!room.started;
-  room.host=d.host;room.owners=[...d.owners];seats=[...d.seats];
+  room.host=d.host;room.owners=[...d.owners];room.names=[...d.names];seats=[...d.seats];
   if(!d.started){lobby();return}
+  if(!room.owners.includes(me)){leave();note('That game has already started.');return}
   const g=JSON.parse(d.s);
   remote=true;gen++;dirty=false;room.started=true;
   ({pos,turn,pool,phase,sixes,bonus,die,moves,busy,over,last,tn}=g);
   show('play');$('new').textContent='Leave room';
-  $('tag').textContent='Room '+room.code+(room.owners.includes(me)?'':' (watching)');
+  $('tag').textContent='Room '+room.code;
   face(last);$('msg').textContent=g.msg;
   if(mine())busy=false;
   render();remote=false;
@@ -288,26 +301,36 @@ function onRoom(snap){
   }
 }
 function enter(code,host){
-  room={code,host,owners:[null,null,null,null],started:false,unsub:[],ref:db.doc('rooms/'+code)};
+  room={code,host,owners:[null,null,null,null],names:['','','',''],started:false,unsub:[],ref:db.doc('rooms/'+code)};
   note('');
 }
+options($('mycolor'),[0,1,2,3]);
+const clean=v=>String(v||'').trim().slice(0,16);
+const lobbyDoc=()=>({host:room.host,owners:room.owners,names:room.names,seats,started:false,by:me});
+function seatPlayers(q){
+  if(!room||room.started)return;let changed=false;
+  q.docs.forEach(doc=>{
+    const d=doc.data(),at=room.owners.indexOf(d.id);
+    if(d.left){if(at>=0){room.owners[at]=null;room.names[at]='';changed=true}return}
+    const c=d.color;
+    if(at<0&&[0,1,2,3].includes(c)&&!room.owners[c]){room.owners[c]=d.id;room.names[c]=clean(d.name)||NAMES[c];changed=true}
+  });
+  if(changed){lobby();room.ref.set(lobbyDoc()).catch(fail)}
+}
 $('create').onclick=async()=>{
-  const chosen=[0,1,2,3].map(i=>$('s'+i).value),mySeat=chosen.indexOf('human');
-  if(mySeat<0||chosen.filter(v=>v!=='off').length<2){$('err').textContent='Choose at least two corners, one of them Player.';return}
+  const name=clean($('myname').value),color=+$('mycolor').value;
+  if(!name){note('Enter your name first.');return}
   const code=Array.from({length:5},()=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random()*32)]).join('');
-  gen++;over=true;enter(code,me);seats=chosen;room.owners[mySeat]=me;$('err').textContent='';
-  try{await room.ref.set({host:me,owners:room.owners,seats,started:false,by:me})}catch(e){room=null;fail();return}
+  gen++;over=true;enter(code,me);seats=['human','human','human','human'];room.owners[color]=me;room.names[color]=name;
+  try{await room.ref.set(lobbyDoc())}catch(e){room=null;fail();return}
   lobby();
-  room.unsub.push(db.collection('rooms/'+code+'/players').onSnapshot(q=>{
-    if(!room||room.started)return;let changed=false;
-    q.docs.forEach(doc=>{const id=doc.data().id;if(room.owners.includes(id))return;
-      const i=seats.findIndex((v,i)=>v==='human'&&!room.owners[i]);if(i>=0){room.owners[i]=id;changed=true}});
-    if(changed){lobby();room.ref.set({host:me,owners:room.owners,seats,started:false,by:me}).catch(fail)}
-  }));
+  room.unsub.push(db.collection('rooms/'+code+'/players').onSnapshot(seatPlayers));
 };
 $('go').onclick=()=>{
   if(!room||room.host!==me||room.started)return;
-  seats=seats.map((v,i)=>v==='human'&&!room.owners[i]?'cpu':v);
+  const fill=$('fill').checked;
+  if(!fill&&room.owners.filter(Boolean).length<2){$('lobbymsg').textContent='Wait for another player, or let the computer play.';return}
+  seats=room.owners.map(o=>o?'human':fill?'cpu':'off');
   room.started=true;gen++;pos=[0,1,2,3].map(()=>[-1,-1,-1,-1]);over=false;busy=false;bonus=0;
   turn=seats.findIndex(v=>v!=='off');
   room.unsub.push(room.ref.onSnapshot(onRoom));
@@ -319,12 +342,22 @@ $('joinbtn').onclick=async()=>{
   try{
     const snap=await db.doc('rooms/'+code).get();
     if(!snap.exists){note('No room has that code.');return}
-    gen++;over=true;enter(code,snap.data().host);
-    if(!snap.data().started)await db.doc('rooms/'+code+'/players/'+me).set({id:me});
+    const d=snap.data();
+    if(d.started&&!d.owners.includes(me)){note('That game has already started.');return}
+    gen++;over=true;enter(code,d.host);
+    $('pname').value=$('myname').value;
     room.unsub.push(room.ref.onSnapshot(onRoom));
   }catch(e){room=null;fail()}
 };
-$('leave').onclick=leave;
+$('take').onclick=()=>{
+  const name=clean($('pname').value),color=+$('pcolor').value;
+  if(!name){$('lobbymsg').textContent='Enter your name.';return}
+  db.doc('rooms/'+room.code+'/players/'+me).set({id:me,name,color}).catch(fail);
+};
+$('leave').onclick=()=>{
+  if(room&&!room.started&&room.host!==me&&room.owners.includes(me))db.doc('rooms/'+room.code+'/players/'+me).set({id:me,left:true}).catch(fail);
+  leave();
+};
 (async()=>{
   try{
     const [d,u]=await Promise.all([claude.use('db'),claude.use('user')]);
