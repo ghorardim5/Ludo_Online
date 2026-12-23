@@ -96,6 +96,7 @@ aside{width:auto;flex:0 1 300px;min-width:230px;max-height:calc(100dvh - 8px);ov
     <div id="msg" aria-live="polite"></div>
     <button id="new">New game</button>
   </div>
+  <button id="mute">Sound: on</button>
   <details><summary>Rules</summary>Roll a 6 to leave your yard. After a 6, roll again before moving, then play each number on any token you like. A capture or reaching home earns another roll. Three 6s in a row loses the turn. Star squares are safe. You need the exact number to finish.</details>
 </aside>
 </main>
@@ -141,9 +142,32 @@ const mine=()=>!room||(seats[turn]==='cpu'?room.host===me:room.owners[turn]===me
 const human=()=>seats[turn]==='human'&&mine();
 const label=p=>room&&room.names[p]?`${room.names[p]} (${NAMES[p]})`:NAMES[p];
 const esc=t=>t.replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+/* sound effects, synthesized so there are no audio files */
+let audio=null,muted=false,rolls=0,prev=null;
+try{muted=localStorage.getItem('ludo-muted')==='1'}catch(e){}
+const unlock=()=>{try{audio=audio||new (window.AudioContext||window.webkitAudioContext)();if(audio.state==='suspended')audio.resume()}catch(e){}};
+addEventListener('pointerdown',unlock);addEventListener('keydown',unlock);
+function tone(freq,at=0,len=.09,type='triangle',vol=.18){
+  if(!audio||muted)return;const t=audio.currentTime+at,o=audio.createOscillator(),g=audio.createGain();
+  o.type=type;o.frequency.value=freq;g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+len);
+  o.connect(g).connect(audio.destination);o.start(t);o.stop(t+len);
+}
+const notes=(list,gap,len,type)=>list.forEach((f,i)=>tone(f,i*gap,len,type));
+function sfx(){
+  const now={pos:pos.flat(),rolls,won:over&&pos.some(a=>a.every(v=>v===56))},was=prev;prev=now;
+  if(!was)return;
+  if(now.rolls>was.rolls){for(let i=0;i<5;i++)tone(180+Math.random()*320,i*.05,.04,'square',.08);if(last===6)notes([660,990],.08,.15,'sine');return}
+  if(now.won&&!was.won){notes([523,659,784,1047,784,1047],.13,.25,'triangle');return}
+  if(over)return;
+  const moved=i=>now.pos[i]!==was.pos[i];
+  if(now.pos.some((v,i)=>moved(i)&&v===56))notes([784,988,1319],.1,.2,'sine');
+  else if(now.pos.some((v,i)=>v<0&&was.pos[i]>=0)&&now.pos.some(v=>v>=0))notes([330,220,110],.09,.18,'sawtooth');
+  else if(now.pos.some((v,i)=>moved(i)&&v>=0))tone(520,0,.06);
+}
 function yardSpot(p,t){return[YARD[p][0]+1.5+(t%2)*2,YARD[p][1]+1.5+(t>>1)*2]}
 function coord(p,t){const s=pos[p][t];if(s<0)return yardSpot(p,t);if(s<51)return TRACK[(p*13+s)%52];if(s<56)return LANE[p](s-51);return DONE[p].map(v=>v)}
 function render(){
+  sfx();
   const won=over&&pos[turn].every(v=>v===56),you=room&&room.owners[turn]===me?' (you)':'';
   $('turn').innerHTML=`<span class="dot" style="background:${COL[turn]}"></span>${esc(label(turn))}${won?' wins!':'’s turn'+you}`;
   const groups={};
@@ -182,7 +206,7 @@ function usable(v){return [0,1,2,3].filter(t=>{const s=pos[turn][t];return s<0?v
 function roll(){
   if(phase!=='roll'||busy||over||!mine())return;
   const v=1+Math.floor(Math.random()*6);
-  face(v);const d=$('die');d.classList.remove('roll');void d.offsetWidth;d.classList.add('roll');
+  rolls++;face(v);const d=$('die');d.classList.remove('roll');void d.offsetWidth;d.classList.add('roll');
   sixes=v===6?sixes+1:0;
   if(sixes===3){pool=[];busy=true;render();say('Three 6s in a row. Turn lost.');later(()=>{busy=false;next()},1100);return}
   pool.push(v);
@@ -250,6 +274,9 @@ $('start').onclick=()=>{
 };
 $('new').onclick=()=>leave();
 $('pool').onclick=e=>{const b=e.target.closest('button');if(!b||busy||over||phase!=='move'||!human())return;die=+b.dataset.v;moves=usable(die);render()};
+const muteLabel=()=>$('mute').textContent=muted?'Sound: off':'Sound: on';
+$('mute').onclick=()=>{muted=!muted;muteLabel();try{localStorage.setItem('ludo-muted',muted?'1':'0')}catch(e){}};
+muteLabel();
 $('die').onclick=()=>{if(human())roll()};
 pos=[0,1,2,3].map(()=>[-1,-1,-1,-1]);turn=0;draw();face(6);render();
 
@@ -262,7 +289,7 @@ function leave(){
   $('new').textContent='New game';$('tag').textContent='';show('setup');
 }
 function pack(){return{host:room.host,owners:room.owners,names:room.names,seats,started:room.started,by:me,
-  s:JSON.stringify({pos,turn,pool,phase,sixes,bonus,die,moves,busy,over,last,tn,msg:$('msg').textContent})}}
+  s:JSON.stringify({pos,turn,pool,phase,sixes,bonus,die,moves,busy,over,last,rolls,tn,msg:$('msg').textContent})}}
 function push(){if(room&&room.started&&!remote){dirty=true;flush()}}
 async function flush(){
   if(writing)return;writing=true;
@@ -289,7 +316,7 @@ function onRoom(snap){
   if(!room.owners.includes(me)){leave();note('That game has already started.');return}
   const g=JSON.parse(d.s);
   remote=true;gen++;dirty=false;room.started=true;
-  ({pos,turn,pool,phase,sixes,bonus,die,moves,busy,over,last,tn}=g);
+  ({pos,turn,pool,phase,sixes,bonus,die,moves,busy,over,last,rolls,tn}=g);
   show('play');$('new').textContent='Leave room';
   $('tag').textContent='Room '+room.code;
   face(last);$('msg').textContent=g.msg;
