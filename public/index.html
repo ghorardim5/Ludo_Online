@@ -44,7 +44,7 @@ input{font:inherit;color:var(--ink);background:var(--panel);border:2px solid var
 [hidden]{display:none!important}
 /* board-first layout */
 main{max-width:none;padding:4px;gap:6px;flex-direction:column;flex-wrap:nowrap;align-items:center;justify-content:flex-start;min-height:100vh;min-height:100dvh}
-#board{flex:none;width:min(100vw - 8px,100dvh - 175px);min-width:280px;border-width:3px;border-radius:8px}
+#board{flex:none;width:min(100vw - 8px,100dvh - 225px);min-width:280px;border-width:3px;border-radius:8px}
 aside{flex:none;width:100%;max-width:620px;padding:8px 10px}
 h1{font-size:1.8rem}
 aside:has(#play:not([hidden])) h1{display:none}
@@ -56,7 +56,9 @@ aside:has(#play:not([hidden])) h1{display:none}
 #msg{margin:0;min-height:2.7em;line-height:1.3}
 #new{grid-column:3;grid-row:1/span 4}
 details{margin-top:4px;font-size:.9rem}
+#talk{grid-column:1/-1;font-size:.9rem}
 @media(orientation:landscape){
+#talk{order:1}
 main{flex-direction:row;justify-content:center;align-items:center}
 #board{width:min(100dvh - 8px,100vw - 250px)}
 aside{width:auto;flex:0 1 300px;min-width:230px;max-height:calc(100dvh - 8px);overflow:auto}
@@ -96,6 +98,7 @@ aside{width:auto;flex:0 1 300px;min-width:230px;max-height:calc(100dvh - 8px);ov
     <div id="pool" aria-label="Your rolls"></div>
     <div id="msg" aria-live="polite"></div>
     <button id="new">New game</button>
+    <div id="talk" hidden><button id="mic">🎤 Talk</button> <span id="talkmsg" role="status"></span></div>
   </div>
   <details><summary>Rules</summary>Roll a 6 to leave your yard. After a 6, roll again before moving, then play each number on any token you like. A capture or reaching home earns another roll. Three 6s in a row loses the turn. Star squares are safe. You need the exact number to finish.</details>
 </aside>
@@ -168,6 +171,7 @@ function yardSpot(p,t){return[YARD[p][0]+1.5+(t%2)*2,YARD[p][1]+1.5+(t>>1)*2]}
 function coord(p,t){const s=pos[p][t];if(s<0)return yardSpot(p,t);if(s<51)return TRACK[(p*13+s)%52];if(s<56)return LANE[p](s-51);return DONE[p].map(v=>v)}
 function render(){
   sfx();
+  $('talk').hidden=!room;
   const won=over&&pos[turn].every(v=>v===56),you=room&&room.owners[turn]===me?' (you)':'';
   $('turn').innerHTML=`<span class="dot" style="background:${COL[turn]}"></span>${esc(label(turn))}${won?' wins!':'’s turn'+you}`;
   const groups={};
@@ -384,6 +388,45 @@ $('take').onclick=()=>{
 $('leave').onclick=()=>{
   if(room&&!room.started&&room.host!==me&&room.owners.includes(me))db.doc('rooms/'+room.code+'/players/'+me).set({id:me,left:true}).catch(fail);
   leave();
+};
+/* push-to-talk voice clips, online rooms only */
+let recorder=null;
+const talk=t=>$('talkmsg').textContent=t;
+function micLabel(on){$('mic').textContent=on?'⏹ Send':'🎤 Talk'}
+$('mic').onclick=async()=>{
+  if(recorder){if(recorder.state==='recording')recorder.stop();return}
+  if(!navigator.mediaDevices||!window.MediaRecorder){talk('This browser can’t record audio.');return}
+  const code=room&&room.code;if(!code)return;
+  recorder={state:'starting'};
+  let stream;
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}
+  catch(e){recorder=null;talk('Allow microphone access to talk.');return}
+  const type=['audio/mp4;codecs=mp4a.40.2','audio/webm;codecs=opus','audio/webm','audio/mp4'].find(t=>MediaRecorder.isTypeSupported(t));
+  const chunks=[],rec=new MediaRecorder(stream,{...(type&&{mimeType:type}),audioBitsPerSecond:32000});
+  const limit=setTimeout(()=>rec.state==='recording'&&rec.stop(),10000);
+  rec.ondataavailable=e=>chunks.push(e.data);
+  rec.onstop=()=>{
+    clearTimeout(limit);stream.getTracks().forEach(t=>t.stop());recorder=null;micLabel(false);
+    if(!room||room.code!==code)return;
+    const reader=new FileReader();
+    reader.onload=()=>{
+      const audioData=reader.result.split(',').pop();
+      if(audioData.length>380000){talk('That clip was too large to send.');return}
+      talk(window.sendVoice&&sendVoice('rooms/'+code,{from:me,type:rec.mimeType||'audio/webm',audio:audioData})?'Voice sent.':'Not connected. Try again.');
+    };
+    reader.readAsDataURL(new Blob(chunks,{type:rec.mimeType}));
+  };
+  recorder=rec;rec.start();micLabel(true);talk('Recording… tap to send (10 s max)');
+};
+window.onVoice=async v=>{
+  const seat=room?room.owners.indexOf(v.from):-1;if(seat<0)return;
+  if(muted){talk(`${label(seat)} sent a voice message (sound is off).`);return}
+  talk(`🔊 ${label(seat)}`);
+  try{
+    unlock();
+    const bytes=Uint8Array.from(atob(v.audio),c=>c.charCodeAt(0)),src=audio.createBufferSource();
+    src.buffer=await audio.decodeAudioData(bytes.buffer);src.connect(audio.destination);src.start();
+  }catch(e){talk(`Couldn’t play ${label(seat)}’s message.`)}
 };
 (async()=>{
   try{

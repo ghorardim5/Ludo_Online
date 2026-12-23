@@ -14,7 +14,8 @@
     };
     ws.onmessage = e => {
       const m = JSON.parse(e.data);
-      if (m.n) { waiting.get(m.n)?.(m); waiting.delete(m.n); }
+      if (m.voice) window.onVoice?.(m.voice);
+      else if (m.n) { waiting.get(m.n)?.(m); waiting.delete(m.n); }
       else listeners.get(m.path)?.(snap(m));
     };
     ws.onclose = () => setTimeout(connect, 1500);
@@ -35,5 +36,6 @@
   let id = sessionStorage.getItem('ludo-id');
   if (!id) { id = Math.random().toString(36).slice(2, 14); sessionStorage.setItem('ludo-id', id); }
   connect();
+  window.sendVoice = (path, data) => ws.readyState === 1 && (ws.send(JSON.stringify({ op: 'voice', path, data })), true);
   window.claude = { use: async name => name === 'db' ? { doc: ref, collection: ref } : { id: async () => id } };
 })();
