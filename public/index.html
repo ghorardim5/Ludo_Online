@@ -41,6 +41,9 @@ input{font:inherit;color:var(--ink);background:var(--panel);border:2px solid var
 @keyframes dash{to{stroke-dashoffset:-.8}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 [hidden]{display:none!important}
+#pool button[data-move="one"]{background:#178a57;border-color:#17302b;color:#fff;font-size:1.35rem;padding:10px 24px}
+#pool button[data-move="pair"]{font-size:.8rem;padding:2px 6px;margin-left:28px;align-self:center}
+.opt{display:block;margin:8px 0}.opt input{width:auto}
 #board{border:0!important;border-radius:0!important;background:transparent!important}
 #modes{display:flex;gap:8px;margin:8px 0}
 #modes button{flex:1;font-weight:800}
@@ -94,6 +97,7 @@ aside{width:auto;flex:0 1 300px;min-width:230px;max-height:calc(100dvh - 8px);ov
     <p>Choose who sits in each corner.</p>
     <div id="seats"></div>
     <p id="err" role="alert"></p>
+    <label class="opt"><input type="checkbox" id="opairs"> Pair rules</label>
     <button id="start">Play on this screen</button>
     </div>
     <div id="onbox" hidden>
@@ -109,6 +113,7 @@ aside{width:auto;flex:0 1 300px;min-width:230px;max-height:calc(100dvh - 8px);ov
     <div id="pickbox" hidden><input id="pname" maxlength="16" placeholder="Your name" aria-label="Your name"> <select id="pcolor" aria-label="Your color"></select> <button id="take">Join game</button></div>
     <p id="lobbymsg" role="status"></p>
     <label id="fillbox"><input type="checkbox" id="fill" style="width:auto"> Computer plays the unused colors</label><br>
+    <label class="opt" id="lpairbox"><input type="checkbox" id="lpairs"> Pair rules</label><div id="pairnote"></div>
     <button id="go">Start game</button> <button id="leave">Leave room</button>
   </div>
   <div id="play" hidden>
@@ -123,12 +128,12 @@ aside{width:auto;flex:0 1 300px;min-width:230px;max-height:calc(100dvh - 8px);ov
     <button id="new">New game</button>
     <div id="talk" hidden><button id="mic">🎤 Talk</button> <span id="talkmsg" role="status"></span></div>
   </div>
-  <details><summary>Rules</summary>Roll a 6 to leave your yard. After a 6, roll again before moving, then play each number on any token you like. A capture or reaching home earns a bonus roll, taken at once before you play your remaining numbers. Three 6s in a row cancel each other, and you keep rolling. Star squares are safe. Two of your pieces on one square are a pair: they move together with even rolls only (2, 4, 6 move 1, 2, 3 squares) and can split only on a star (tap a piece, then choose one piece or the pair). No piece can jump over a pair (except on a star), though it can land on it and move off later. Only a pair can capture a pair, and a pair can’t capture a single piece. You need the exact number to finish. You must be able to play all your numbers, or none of them are played. Play continues after the first winner until only one player is left. Your odds of a 6 are higher while pieces wait in your yard.</details>
+  <details><summary>Rules</summary>Roll a 6 to leave your yard. After a 6, roll again before moving, then play each number on any token you like. A capture or reaching home earns a bonus roll, taken at once before you play your remaining numbers. Three 6s in a row cancel each other, and you keep rolling. Star squares are safe. With Pair rules on: two of your pieces on one square are a pair: they move together with even rolls only (2, 4, 6 move 1, 2, 3 squares) and can split only on a star (tap a piece, then choose one piece or the pair). No piece can jump over a pair (except on a star), though it can land on it and move off later. Only a pair can capture a pair, and a pair can’t capture a single piece. You need the exact number to finish. You must be able to play all your numbers, or none of them are played. Play continues after the first winner until only one player is left. Your odds of a 6 are higher while pieces wait in your yard.</details>
 </aside>
 </main>
 <script src="shim.js"></script>
 <script>
-let ranks=[],dry=[0,0,0,0];
+let pairs=false,ranks=[],dry=[0,0,0,0];
 const NAMES=['Red','Green','Yellow','Blue'],COL=['#d7263d','#178a57','#f2b705','#1f5fbf'];
 const TRACK=[];
 const run=(x,y,dx,dy,n)=>{for(let i=0;i<n;i++)TRACK.push([x+dx*i,y+dy*i])};
@@ -226,7 +231,7 @@ function render(){
     });
   }
   $('die').disabled=over||busy||phase!=='roll'||!human();
-  $('pool').innerHTML=pool.map(v=>`<button data-v="${v}" aria-pressed="${phase==='move'&&v===die}" ${over||busy||phase!=='move'||!human()||!usable(v).length?'disabled':''}>${v}</button>`).join('')+(ask!==null&&phase==='move'&&!busy&&!over&&human()?playable(ask,die).map(o=>o.ids.length>1?`<button data-move="pair">Pair: ${die/2}</button>`:`<button data-move="one">1 piece: ${die}</button>`).join('')+(canSkip(ask)?'<button data-move="skip">Skip</button>':''):'');
+  $('pool').innerHTML=pool.map(v=>`<button data-v="${v}" aria-pressed="${phase==='move'&&v===die}" ${over||busy||phase!=='move'||!human()||!usable(v).length?'disabled':''}>${v}</button>`).join('')+(ask!==null&&phase==='move'&&!busy&&!over&&human()?playable(ask,die).sort((a,b)=>a.ids.length-b.ids.length).map(o=>o.ids.length>1?`<button data-move="pair">Pair: ${die/2}</button>`:`<button data-move="one">1 piece: ${die}</button>`).join('')+(canSkip(ask)?'<button data-move="skip">Skip</button>':''):'');
   push();
 }
 function face(n){last=n;const map=[[],[4],[0,8],[0,4,8],[0,2,6,8],[0,2,4,6,8],[0,2,3,5,6,8]];$('die').innerHTML=[...Array(9)].map((_,i)=>`<i class="${map[n].includes(i)?'on':''}"></i>`).join('')}
@@ -255,6 +260,7 @@ function mate(p,t){
   const g=[0,1,2,3].filter(u=>pos[p][u]===s),i=g.indexOf(t),u=g[i^1];return u===undefined?-1:u;
 }
 function blocked(p,s,k,moving){
+  if(!pairs)return false;
   for(let n=s+1;n<s+k&&n<=50;n++){const sq=square(p,n);if(SAFE.includes(sq))continue; // pairs on stars don't block
     for(let q=0;q<4;q++)if(seats[q]!=='off'&&pos[q].filter((r,u)=>r>=0&&r<=50&&square(q,r)===sq&&!(q===p&&moving.includes(u))).length>1)return true;}
   return false;
@@ -264,16 +270,16 @@ function variants(t,v){
   const s=pos[turn][t],out=[];
   if(s<0)return v===6?[{t,ids:[t],to:0}]:out;
   const add=(ids,k)=>{if(s+k<=56&&!blocked(turn,s,k,ids))out.push({t,ids,to:s+k})};
-  let m=mate(turn,t);
+  let m=pairs?mate(turn,t):-1;
   // on a star any piece with company can take a partner, including the odd third one
-  if(m<0&&s<=50&&SAFE.includes(square(turn,s)))m=[0,1,2,3].find(u=>u!==t&&pos[turn][u]===s)??-1;
+  if(pairs&&m<0&&s<=50&&SAFE.includes(square(turn,s)))m=[0,1,2,3].find(u=>u!==t&&pos[turn][u]===s)??-1;
   if(m>=0&&v%2===0)add([t,m],v/2);
   if(m<0||SAFE.includes(square(turn,s)))add([t],v);
   return out;
 }
 // singles capture only singles, and pairs capture only pairs
 function hits(p,sq,isPair){
-  const all=rivals(p,sq);
+  const all=rivals(p,sq);if(!pairs)return all;
   return [0,1,2,3].flatMap(q=>{const g=all.filter(h=>h[0]===q),odd=g.length%2;return isPair?g.slice(0,g.length-odd):g.slice(g.length-odd)});
 }
 // All-or-nothing: a move is allowed only if every number held can still be played after it.
@@ -291,7 +297,7 @@ const playable=(t,v)=>variants(t,v).filter(m=>keepsAll(m,v,pool));
 function usable(v){return [0,1,2,3].filter(t=>playable(t,v).length)}
 const canSplit=()=>usable(die).some(t=>playable(t,die).length>1);
 // two or more pieces on a star with an even number: the player always decides, never the game
-const starChoice=t=>{const n=pos[turn][t];return die%2===0&&n>=0&&n<=50&&SAFE.includes(square(turn,n))&&pos[turn].filter(x=>x===n).length>1&&playable(t,die).length>0};
+const starChoice=t=>{const n=pos[turn][t];return pairs&&die%2===0&&n>=0&&n<=50&&SAFE.includes(square(turn,n))&&pos[turn].filter(x=>x===n).length>1&&playable(t,die).length>0};
 // skipping is offered only when moving this pair is the one move left
 function canSkip(t){
   const opts=playable(t,die);
@@ -388,7 +394,7 @@ seats.forEach((v,i)=>$('s'+i).value=v);
 $('start').onclick=()=>{
   const chosen=[0,1,2,3].map(i=>$('s'+i).value);
   if(chosen.filter(v=>v!=='off').length<2){$('err').textContent='Fill at least two corners.';return}
-  seats=chosen;gen++;pos=[0,1,2,3].map(()=>[-1,-1,-1,-1]);over=false;busy=false;bonus=0;passed='';ranks=[];dry=[0,0,0,0];
+  seats=chosen;pairs=$('opairs').checked;gen++;pos=[0,1,2,3].map(()=>[-1,-1,-1,-1]);over=false;busy=false;bonus=0;passed='';ranks=[];dry=[0,0,0,0];
   turn=seats.findIndex(v=>v!=='off');$('err').textContent='';room=null;$('tag').textContent='';
   $('setup').hidden=true;$('play').hidden=false;begin();
 };
@@ -410,7 +416,7 @@ function leave(){
   gen++;if(room)room.unsub.forEach(f=>f());room=null;dirty=false;over=true;render();
   $('new').textContent='New game';$('tag').textContent='';$('link').textContent='';show('setup');rejoinOffer();
 }
-function pack(){return{host:room.host,owners:room.owners,names:room.names,seats,started:room.started,by:me,
+function pack(){return{pairs,host:room.host,owners:room.owners,names:room.names,seats,started:room.started,by:me,
   s:JSON.stringify({pos,turn,pool,phase,sixes,bonus,die,moves,busy,over,last,rolls,tn,passed,ranks,dry,flight,msg:$('msg').textContent})}}
 function push(){if(room&&room.started&&!room.stale&&!remote){dirty=true;flush()}}
 async function flush(){
@@ -422,7 +428,8 @@ const options=(el,free)=>{const old=el.value;el.replaceChildren(...free.map(i=>n
 function lobby(){
   show('lobby');$('code').textContent=room.code;
   const host=room.host===me,joined=room.owners.includes(me),free=[0,1,2,3].filter(i=>!room.owners[i]);
-  $('go').hidden=$('fillbox').hidden=!host;
+  $('go').hidden=$('fillbox').hidden=$('lpairbox').hidden=!host;
+  $('lpairs').checked=pairs;$('pairnote').textContent=host?'':`Pair rules: ${pairs?'on':'off'}`;
   $('pickbox').hidden=joined||!free.length;
   options($('pcolor'),free);
   $('lobbymsg').textContent=joined?(host?'Share the code, then start when everyone has joined.':'You’re in. Waiting for the host to start.'):free.length?'Choose your name and color.':'This room is full.';
@@ -433,14 +440,14 @@ function onRoom(snap){
   if(!room||!snap.exists)return;const d=snap.data();
   if(room.started&&!room.stale&&d.by===me)return;
   const first=!room.started||room.stale;
-  room.host=d.host;room.owners=[...d.owners];room.names=[...d.names];seats=[...d.seats];
+  room.host=d.host;room.owners=[...d.owners];room.names=[...d.names];seats=[...d.seats];pairs=!!d.pairs;
   if(!d.started){lobby();return}
   if(!room.owners.includes(me)){leave();note('That game has already started.');return}
   const g=JSON.parse(d.s);
   remote=true;gen++;dirty=false;room.started=true;room.stale=false;if(first){presence('rooms/'+room.code)}
   ({pos,turn,pool,phase,sixes,bonus,die,moves,busy,over,last,rolls,tn,passed,ranks,dry,flight}=g);
   show('play');$('new').textContent='Leave room';
-  $('tag').textContent='Room '+room.code;
+  $('tag').textContent=`Room ${room.code} · pairs ${pairs?'on':'off'}`;
   face(last);$('msg').textContent=g.msg;
   if(mine())busy=false;
   render();remote=false;
@@ -506,8 +513,9 @@ function enter(code,host){
 const mode=online=>{$('offbox').hidden=online;$('onbox').hidden=!online;$('mon').setAttribute('aria-pressed',online);$('moff').setAttribute('aria-pressed',!online)};
 $('moff').onclick=()=>mode(false);$('mon').onclick=()=>mode(true);
 options($('mycolor'),[0,1,2,3]);
+$('lpairs').onchange=()=>{if(!room||room.host!==me||room.started)return;pairs=$('lpairs').checked;room.ref.set(lobbyDoc()).catch(fail)};
 const clean=v=>String(v||'').trim().slice(0,16);
-const lobbyDoc=()=>({host:room.host,owners:room.owners,names:room.names,seats,started:false,by:me});
+const lobbyDoc=()=>({host:room.host,owners:room.owners,names:room.names,seats,pairs,started:false,by:me});
 function seatPlayers(q){
   if(!room||room.started)return;let changed=false;
   q.docs.forEach(doc=>{
@@ -522,7 +530,7 @@ $('create').onclick=async()=>{
   const name=clean($('myname').value),color=+$('mycolor').value;
   if(!name){note('Enter your name first.');return}
   const code=Array.from({length:5},()=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random()*32)]).join('');
-  gen++;over=true;enter(code,me);seats=['human','human','human','human'];room.owners[color]=me;room.names[color]=name;
+  gen++;over=true;enter(code,me);pairs=false;seats=['human','human','human','human'];room.owners[color]=me;room.names[color]=name;
   try{await room.ref.set(lobbyDoc())}catch(e){room=null;fail();return}
   lobby();
   room.unsub.push(db.collection('rooms/'+code+'/players').onSnapshot(seatPlayers));
@@ -536,7 +544,7 @@ $('go').onclick=()=>{
   turn=seats.findIndex(v=>v!=='off');
   presence('rooms/'+room.code);
   room.unsub.push(room.ref.onSnapshot(onRoom));
-  show('play');$('new').textContent='Leave room';$('tag').textContent='Room '+room.code;begin();
+  show('play');$('new').textContent='Leave room';$('tag').textContent=`Room ${room.code} · pairs ${pairs?'on':'off'}`;begin();
 };
 $('joinbtn').onclick=async()=>{
   const code=$('join').value.trim().toUpperCase();
