@@ -127,13 +127,38 @@ aside{width:calc(100% - 8px)}
 .mini.now{outline:3px solid #17302b;outline-offset:2px;transform:scale(1.15)}
 .mini.used{opacity:.35}.mini.off{opacity:.25;filter:grayscale(1)}
 #rkey{text-align:center;font-size:.8rem}
+/* organised layout: full-width board, die and status, then one bar of controls */
+html,body{overflow-x:hidden}
+main{gap:4px!important}
+#board{width:min(100vw,100dvh - 215px)!important;max-width:100vw}
+aside{min-width:0;padding:6px 8px!important}
+#mute{font-size:1.25rem;line-height:1;padding:6px 8px!important;top:6px;right:6px}
+#play:not([hidden]){display:flex;flex-direction:column;gap:3px}
+.top{display:flex;align-items:center;gap:6px}
+.info{flex:1;min-width:0}
+#tag{font-size:.8rem;padding-right:48px}
+#turn{padding-right:44px;line-height:1.2}
+#pool{min-height:34px!important}
+#msg{min-height:2.4em;margin:0;font-size:.95rem;line-height:1.2}
+#passed,#ranks,#link,#talkmsg{font-size:.8rem;line-height:1.2}
+#passed:empty,#ranks:empty,#link:empty,#talkmsg:empty{display:none}
+.dock{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:2px}
+.dock button{padding:5px 10px}
+#rulebar{display:flex;align-items:center;gap:5px;font-size:.9rem}
+.dock #psw{width:70px;height:32px;padding:0 10px;font-size:.85rem}
+.dock #psw::before{width:24px;height:24px}
+.dock #psw[aria-checked="true"]::before{left:42px}
+#talk{order:0!important}
+#play #new{margin:0}
+#play details,details{margin-top:2px;font-size:.85rem}
+@media(orientation:landscape){#board{width:min(100dvh,100vw - 270px)!important}.dock{flex-wrap:wrap}}
 </style>
 </head>
 <body>
 <main>
 <svg id="board" viewBox="1.136 1.136 12.728 12.728" aria-label="Ludo board"></svg>
 <aside>
-  <button id="mute">Sound: on</button>
+  <button id="mute" aria-label="Sound on">🔊</button>
   <h1>Ludo</h1>
   <div id="setup">
     <button id="rejoin" hidden></button>
@@ -162,17 +187,17 @@ aside{width:calc(100% - 8px)}
     <button id="go">Start game</button> <button id="leave">Leave room</button>
   </div>
   <div id="play" hidden>
-    <div id="tag"></div>
-    <div id="turn"></div>
-    <button id="die" aria-label="Roll the die"></button>
-    <div id="pool" aria-label="Your rolls"></div>
-    <div id="msg" aria-live="polite"></div>
-    <div id="passed" role="status"></div>
-    <div id="ranks" role="status"></div>
-    <div id="link" role="status"></div>
-    <button id="new">Exit game</button>
-    <div id="rulebar"><button id="rbtn">⏮ Replay</button> Pair rules <button id="psw" role="switch" aria-checked="false" aria-label="Pair rules"></button></div>
-    <div id="talk" hidden><button id="mic">🎤 Talk</button> <span id="talkmsg" role="status"></span></div>
+    <div class="top">
+      <button id="die" aria-label="Roll the die"></button>
+      <div class="info"><div id="tag"></div><div id="turn"></div><div id="pool" aria-label="Your rolls"></div><div id="msg" aria-live="polite"></div></div>
+    </div>
+    <div id="passed" role="status"></div><div id="ranks" role="status"></div><div id="link" role="status"></div><span id="talkmsg" role="status"></span>
+    <div class="dock">
+      <div id="rulebar">Pairs <button id="psw" role="switch" aria-checked="false" aria-label="Pair rules"></button></div>
+      <button id="rbtn">⏮ Replay</button>
+      <div id="talk" hidden><button id="mic" aria-label="Record a voice message">🎤</button></div>
+      <button id="new">Exit</button>
+    </div>
   </div>
   <details><summary>Rules</summary>Roll a 6 to leave your yard. After a 6, roll again before moving, then play each number on any token you like. A capture or reaching home earns a bonus roll, taken at once before you play your remaining numbers. Three 6s in a row cancel each other, and you keep rolling. Star squares are safe. With Pair rules on: two of your pieces on one square are a pair: they move together with even rolls only (2, 4, 6 move 1, 2, 3 squares) and can split only on a star (tap a piece, then choose one piece or the pair). No piece can jump over a pair (except on a star), though it can land on it and move off later. Only a pair can capture a pair, and a pair can’t capture a single piece. You need the exact number to finish. You must be able to play all your numbers, or none of them are played. Play continues after the first winner until only one player is left. Your odds of a 6 are higher while pieces wait in your yard.</details>
 </aside>
@@ -581,7 +606,7 @@ $('start').onclick=()=>{
 $('new').onclick=()=>leave();
 $('pool').onclick=e=>{const b=e.target.closest('button');if(!b||busy||over||phase!=='move'||!human())return;if(b.dataset.move==='skip'){if(!canSkip(ask))return;record(`${turn}~${pool.join('')}`);passed=`Last pass: ${label(turn)} chose to skip ${pool.join(', ')}.`;pool=[];ask=null;moves=[];finishTurn();return}
   if(b.dataset.move){pick(turn,ask,false,b.dataset.move);return}die=+b.dataset.v;ask=null;moves=usable(die);render();say(pool.length>1?`Playing ${die}. Tap a piece, or tap another number first.`:`Tap a highlighted piece to move ${die}.`)};
-const muteLabel=()=>$('mute').textContent=muted?'Sound: off':'Sound: on';
+const muteLabel=()=>{$('mute').textContent=muted?'🔇':'🔊';$('mute').setAttribute('aria-label',muted?'Sound off':'Sound on')};
 $('mute').onclick=()=>{muted=!muted;muteLabel();try{localStorage.setItem('ludo-muted',muted?'1':'0')}catch(e){}};
 muteLabel();
 $('psw').onclick=()=>{
@@ -608,7 +633,7 @@ const fail=()=>note('Couldn’t save to the room. Check your connection and try 
 function leave(){
   window.presence?.('');online=null;flight=null;clearTimeout(skipTimer);skipKey='';
   gen++;if(room)room.unsub.forEach(f=>f());room=null;dirty=false;over=true;ranks=[];hist=[];closeReplay();render();
-  $('new').textContent='Exit game';$('tag').textContent='';$('link').textContent='';show('setup');rejoinOffer();
+  $('new').textContent='Exit';$('tag').textContent='';$('link').textContent='';show('setup');rejoinOffer();
 }
 function pack(){return{pairs,host:room.host,owners:room.owners,names:room.names,seats,started:room.started,by:me,
   s:JSON.stringify({pos,turn,pool,phase,sixes,bonus,die,moves,busy,over,last,rolls,tn,passed,ranks,dry,hist,tr,sent,flight,msg:$('msg').textContent})}}
@@ -640,7 +665,7 @@ function onRoom(snap){
   const g=JSON.parse(d.s);
   remote=true;gen++;dirty=false;room.started=true;room.stale=false;if(first){window.presence?.('rooms/'+room.code);if(!room.following){room.following=true;followRule()}}
   ({pos,turn,pool,phase,sixes,bonus,die,moves,busy,over,last,rolls,tn,passed,ranks,dry,hist,tr,sent,flight}=g);
-  show('play');$('new').textContent='Leave room';
+  show('play');$('new').textContent='Leave';
   $('tag').textContent='Room '+room.code;
   face(last);$('msg').textContent=g.msg;
   if(mine())busy=false;
@@ -740,7 +765,7 @@ $('go').onclick=()=>{
   window.presence?.('rooms/'+room.code);
   room.unsub.push(room.ref.onSnapshot(onRoom));
   room.following=true;followRule();
-  show('play');$('new').textContent='Leave room';$('tag').textContent='Room '+room.code;begin();
+  show('play');$('new').textContent='Leave';$('tag').textContent='Room '+room.code;begin();
 };
 $('joinbtn').onclick=async()=>{
   const code=$('join').value.trim().toUpperCase();
@@ -768,7 +793,7 @@ $('leave').onclick=()=>{
 /* push-to-talk voice clips, online rooms only */
 let recorder=null;
 const talk=t=>$('talkmsg').textContent=t;
-function micLabel(on){$('mic').textContent=on?'⏹ Send':'🎤 Talk'}
+function micLabel(on){$('mic').textContent=on?'⏹':'🎤';$('mic').setAttribute('aria-label',on?'Send voice message':'Record a voice message')}
 $('mic').onclick=async()=>{
   if(recorder){if(recorder.state==='recording')recorder.stop();return}
   if(!navigator.mediaDevices||!window.MediaRecorder){talk('This browser can’t record audio.');return}
