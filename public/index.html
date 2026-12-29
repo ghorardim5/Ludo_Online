@@ -167,6 +167,9 @@ aside{min-width:0;padding:6px 8px!important}
 #endbar button{padding:5px 14px}
 #forfeit{border-color:#b3261e;color:#b3261e}
 @media(orientation:portrait){#board{width:min(100vw,100dvh - 230px)!important}}
+#picker{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center}
+#picker p{width:100%;margin:0;font-weight:800}
+#play[hidden]~#picker{display:none}
 </style>
 </head>
 <body>
@@ -215,6 +218,7 @@ aside{min-width:0;padding:6px 8px!important}
   </div>
   <details><summary>Rules</summary>Roll a 6 to leave your yard. After a 6, roll again before moving, then play each number on any token you like. A capture or reaching home earns a bonus roll, taken at once before you play your remaining numbers. Three 6s in a row cancel each other, and you keep rolling. Star squares are safe. With Pair rules on: two of your pieces on one square are a pair: they move together with even rolls only (2, 4, 6 move 1, 2, 3 squares) and can split only on a star (tap a piece, then choose one piece or the pair). No piece can jump over a pair (except on a star), though it can land on it and move off later. Only a pair can capture a pair, and a pair can’t capture a single piece. You need the exact number to finish. You must be able to play all your numbers, or none of them are played. Play continues after the first winner until only one player is left. Your odds of a 6 are higher while pieces wait in your yard.</details>
   <div id="endbar"><button id="new">Exit</button><button id="forfeit">Forfeit</button></div>
+  <div id="picker" hidden></div>
 </aside>
 </main>
 <div id="replay" hidden role="dialog" aria-modal="true" aria-label="Game replay"><div class="card">
@@ -332,7 +336,8 @@ function yardSpot(p,t){
 }
 function coord(p,t){const s=pos[p][t];if(s<0)return yardSpot(p,t);if(s<51)return TRACK[(p*13+s)%52];if(s<56)return LANE[p](s-51);return DONE[p].map(v=>v)}
 function render(){
-  {const p=mySeat();$('forfeit').disabled=over||p<0||seats[p]==='off'||(pos&&done(p))||(!room&&seats[p]!=='human')}
+  {const p=mySeat();$('forfeit').disabled=over||(isHost()?!removable().length:p<0||seats[p]==='off'||(pos&&done(p))||(!room&&seats[p]!=='human'));
+   if(over)$('picker').hidden=true}
   if(!$('replay').hidden)refreshReplay();
   showMedals();
   $('psw').setAttribute('aria-checked',pairs);$('psw').disabled=!!room&&room.host!==me;
@@ -465,7 +470,7 @@ function setPairs(on){
 // online, the host's choice lives in its own record so it never overwrites anyone's move
 function followRule(){
   [0,1,2,3].forEach(p=>room.unsub.push(db.doc('rooms/'+room.code+'/players/quit'+p).onSnapshot(snap=>{
-    if(room&&snap.exists&&snap.data().quit)forfeit(p);
+    if(room&&snap.exists&&snap.data().quit)forfeit(p,snap.data().byHost);
   })));
   room.unsub.push(db.doc('rooms/'+room.code+'/players/pairrule').onSnapshot(snap=>{
     if(!room||!snap.exists)return;room.ruled=true;setPairs(!!snap.data().on);
@@ -542,11 +547,11 @@ function stopPlay(){clearInterval(timer);timer=0;$('rplay').textContent='Play'}
 function closeReplay(){stopPlay();$('replay').hidden=true}
 // a forfeited seat is emptied, so nobody waits for it and its pieces can't block or be captured
 const lead=()=>!room||(!room.stale&&driver()===me);
-function forfeit(p){
+function forfeit(p,byHost){
   if(quit[p]||seats[p]==='off'||done(p)||over)return;
   quit[p]=true;seats[p]='off';
   const left=[0,1,2,3].filter(q=>seats[q]!=='off'&&!done(q)),mineNow=lead(),was=remote;
-  passed=`${label(p)} forfeited.`;
+  passed=byHost?`${label(p)} was removed by the host.`:`${label(p)} forfeited.`;
   if(turn===p||left.length<=1){gen++;pool=[];moves=[];ask=null;flight=null;busy=false}
   if(!mineNow)remote=true; // only one device writes the change to the room
   if(left.length<=1){ranks.push(...left);over=true;render();say('Game over. Leave or start a new game to play again.')}
@@ -556,13 +561,30 @@ function forfeit(p){
 }
 let armed=0;
 const mySeat=()=>room?room.owners.indexOf(me):turn;
+// the room's creator can forfeit any player who is still in the game
+const isHost=()=>!!room&&room.host===me;
+const removable=()=>[0,1,2,3].filter(p=>seats[p]==='human'&&!done(p)&&!quit[p]);
+const sendQuit=(p,byHost)=>db.doc('rooms/'+room.code+'/players/quit'+p).set({id:'quit'+p,quit:true,byHost}).catch(fail);
+function openPicker(){
+  let chosen=-1;
+  const draw=()=>{
+    const list=removable().map(p=>{const b=document.createElement('button');
+      b.textContent=p===chosen?`Tap again: ${label(p)}`:label(p)+(p===mySeat()?' (you)':'');
+      b.onclick=()=>{if(chosen!==p){chosen=p;draw();return}$('picker').hidden=true;if(!over&&!room?.stale&&isHost())sendQuit(p,p!==mySeat())};return b});
+    const cancel=document.createElement('button');cancel.textContent='Cancel';cancel.onclick=()=>$('picker').hidden=true;
+    const title=document.createElement('p');title.textContent='Who should forfeit?';
+    $('picker').replaceChildren(title,...list,cancel);
+  };
+  draw();$('picker').hidden=false;$('picker').scrollIntoView?.({block:'end'});
+}
 $('forfeit').onclick=()=>{
+  if(isHost()){if(!over)openPicker();return}
   const p=mySeat();if(p<0||over||done(p)||quit[p]||(!room&&seats[p]!=='human'))return;
   if(!armed){$('forfeit').textContent='Tap again to forfeit';armed=setTimeout(()=>{armed=0;$('forfeit').textContent='Forfeit'},3000);return}
   clearTimeout(armed);armed=0;$('forfeit').textContent='Forfeit';
   if(!room){forfeit(p);return}
   if(room.stale)return;
-  db.doc('rooms/'+room.code+'/players/quit'+p).set({id:'quit'+p,quit:true}).catch(fail);
+  sendQuit(p,false);
 };
 function roll(){
   if(phase!=='roll'||busy||over||!mine())return;
@@ -675,7 +697,7 @@ const show=id=>['setup','lobby','play'].forEach(x=>$(x).hidden=x!==id);
 const note=m=>$('net').textContent=m;
 const fail=()=>note('Couldn’t save to the room. Check your connection and try again.');
 function leave(){
-  window.presence?.('');online=null;flight=null;clearTimeout(skipTimer);skipKey='';
+  window.presence?.('');$('picker').hidden=true;online=null;flight=null;clearTimeout(skipTimer);skipKey='';
   gen++;if(room)room.unsub.forEach(f=>f());room=null;dirty=false;over=true;ranks=[];hist=[];closeReplay();render();
   $('new').textContent='Exit';$('tag').textContent='';$('link').textContent='';show('setup');rejoinOffer();
 }
