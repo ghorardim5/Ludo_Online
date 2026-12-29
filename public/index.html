@@ -152,6 +152,21 @@ aside{min-width:0;padding:6px 8px!important}
 #play #new{margin:0}
 #play details,details{margin-top:2px;font-size:.85rem}
 @media(orientation:landscape){#board{width:min(100dvh,100vw - 270px)!important}.dock{flex-wrap:wrap}}
+/* fixed left-aligned die, sound and mic stacked on the right, exit and forfeit at the end */
+#play:not([hidden]){align-items:stretch!important;justify-items:stretch!important}
+.top{justify-content:flex-start;min-height:100px}
+.info{text-align:left;padding-right:48px}
+#tag,#turn{padding-right:0!important}
+#pool{justify-content:flex-start}
+#talk{position:absolute;right:6px;top:52px}
+#talk button{font-size:1.25rem;line-height:1;padding:6px 8px}
+.row2{display:flex;align-items:center;gap:18px;margin-top:2px}
+.row2 button{padding:5px 10px}
+#play[hidden]~#endbar{display:none}
+#endbar{display:flex;justify-content:space-between;margin-top:8px}
+#endbar button{padding:5px 14px}
+#forfeit{border-color:#b3261e;color:#b3261e}
+@media(orientation:portrait){#board{width:min(100vw,100dvh - 230px)!important}}
 </style>
 </head>
 <body>
@@ -192,14 +207,14 @@ aside{min-width:0;padding:6px 8px!important}
       <div class="info"><div id="tag"></div><div id="turn"></div><div id="pool" aria-label="Your rolls"></div><div id="msg" aria-live="polite"></div></div>
     </div>
     <div id="passed" role="status"></div><div id="ranks" role="status"></div><div id="link" role="status"></div><span id="talkmsg" role="status"></span>
-    <div class="dock">
+    <div class="row2">
       <div id="rulebar">Pairs <button id="psw" role="switch" aria-checked="false" aria-label="Pair rules"></button></div>
       <button id="rbtn">⏮ Replay</button>
-      <div id="talk" hidden><button id="mic" aria-label="Record a voice message">🎤</button></div>
-      <button id="new">Exit</button>
     </div>
+    <div id="talk" hidden><button id="mic" aria-label="Record a voice message">🎤</button></div>
   </div>
   <details><summary>Rules</summary>Roll a 6 to leave your yard. After a 6, roll again before moving, then play each number on any token you like. A capture or reaching home earns a bonus roll, taken at once before you play your remaining numbers. Three 6s in a row cancel each other, and you keep rolling. Star squares are safe. With Pair rules on: two of your pieces on one square are a pair: they move together with even rolls only (2, 4, 6 move 1, 2, 3 squares) and can split only on a star (tap a piece, then choose one piece or the pair). No piece can jump over a pair (except on a star), though it can land on it and move off later. Only a pair can capture a pair, and a pair can’t capture a single piece. You need the exact number to finish. You must be able to play all your numbers, or none of them are played. Play continues after the first winner until only one player is left. Your odds of a 6 are higher while pieces wait in your yard.</details>
+  <div id="endbar"><button id="new">Exit</button><button id="forfeit">Forfeit</button></div>
 </aside>
 </main>
 <div id="replay" hidden role="dialog" aria-modal="true" aria-label="Game replay"><div class="card">
@@ -214,7 +229,7 @@ aside{min-width:0;padding:6px 8px!important}
 </div></div>
 <script src="shim.js"></script>
 <script>
-let pairs=false,tr='',sent=null,hist=[],ranks=[],dry=[0,0,0,0];
+let pairs=false,tr='',sent=null,quit=[false,false,false,false],hist=[],ranks=[],dry=[0,0,0,0];
 const NAMES=['Red','Green','Yellow','Blue'],COL=['#d7263d','#178a57','#f2b705','#1f5fbf'];
 const TRACK=[];
 const run=(x,y,dx,dy,n)=>{for(let i=0;i<n;i++)TRACK.push([x+dx*i,y+dy*i])};
@@ -317,6 +332,7 @@ function yardSpot(p,t){
 }
 function coord(p,t){const s=pos[p][t];if(s<0)return yardSpot(p,t);if(s<51)return TRACK[(p*13+s)%52];if(s<56)return LANE[p](s-51);return DONE[p].map(v=>v)}
 function render(){
+  {const p=mySeat();$('forfeit').disabled=over||p<0||seats[p]==='off'||(pos&&done(p))||(!room&&seats[p]!=='human')}
   if(!$('replay').hidden)refreshReplay();
   showMedals();
   $('psw').setAttribute('aria-checked',pairs);$('psw').disabled=!!room&&room.host!==me;
@@ -443,10 +459,14 @@ function sixChance(){
 // the switch can be flipped mid-game, so work out the current player's moves again
 function setPairs(on){
   if(pairs===on)return;pairs=on;ask=null;
-  if(mine()&&!busy&&!over&&phase==='move'){gen++;die=0;choose()}else render();
+  if(mine()&&!busy&&!over&&phase==='move'){gen++;die=0;choose()}
+  else{const was=remote;if(room)remote=true;render();remote=was}
 }
 // online, the host's choice lives in its own record so it never overwrites anyone's move
 function followRule(){
+  [0,1,2,3].forEach(p=>room.unsub.push(db.doc('rooms/'+room.code+'/players/quit'+p).onSnapshot(snap=>{
+    if(room&&snap.exists&&snap.data().quit)forfeit(p);
+  })));
   room.unsub.push(db.doc('rooms/'+room.code+'/players/pairrule').onSnapshot(snap=>{
     if(!room||!snap.exists)return;room.ruled=true;setPairs(!!snap.data().on);
   }));
@@ -520,6 +540,30 @@ function openReplay(){
 }
 function stopPlay(){clearInterval(timer);timer=0;$('rplay').textContent='Play'}
 function closeReplay(){stopPlay();$('replay').hidden=true}
+// a forfeited seat is emptied, so nobody waits for it and its pieces can't block or be captured
+const lead=()=>!room||(!room.stale&&driver()===me);
+function forfeit(p){
+  if(quit[p]||seats[p]==='off'||done(p)||over)return;
+  quit[p]=true;seats[p]='off';
+  const left=[0,1,2,3].filter(q=>seats[q]!=='off'&&!done(q)),mineNow=lead(),was=remote;
+  passed=`${label(p)} forfeited.`;
+  if(turn===p||left.length<=1){gen++;pool=[];moves=[];ask=null;flight=null;busy=false}
+  if(!mineNow)remote=true; // only one device writes the change to the room
+  if(left.length<=1){ranks.push(...left);over=true;render();say('Game over. Leave or start a new game to play again.')}
+  else if(turn===p){if(mineNow)next();else render()}
+  else render();
+  remote=was;
+}
+let armed=0;
+const mySeat=()=>room?room.owners.indexOf(me):turn;
+$('forfeit').onclick=()=>{
+  const p=mySeat();if(p<0||over||done(p)||quit[p]||(!room&&seats[p]!=='human'))return;
+  if(!armed){$('forfeit').textContent='Tap again to forfeit';armed=setTimeout(()=>{armed=0;$('forfeit').textContent='Forfeit'},3000);return}
+  clearTimeout(armed);armed=0;$('forfeit').textContent='Forfeit';
+  if(!room){forfeit(p);return}
+  if(room.stale)return;
+  db.doc('rooms/'+room.code+'/players/quit'+p).set({id:'quit'+p,quit:true}).catch(fail);
+};
 function roll(){
   if(phase!=='roll'||busy||over||!mine())return;
   const v=Math.random()<sixChance()?6:1+Math.floor(Math.random()*5);
@@ -599,7 +643,7 @@ seats.forEach((v,i)=>$('s'+i).value=v);
 $('start').onclick=()=>{
   const chosen=[0,1,2,3].map(i=>$('s'+i).value);
   if(chosen.filter(v=>v!=='off').length<2){$('err').textContent='Fill at least two corners.';return}
-  seats=chosen;pairs=$('opairs').checked;gen++;pos=[0,1,2,3].map(()=>[-1,-1,-1,-1]);over=false;busy=false;bonus=0;passed='';ranks=[];hist=[];dry=[0,0,0,0];
+  seats=chosen;pairs=$('opairs').checked;gen++;pos=[0,1,2,3].map(()=>[-1,-1,-1,-1]);over=false;busy=false;bonus=0;passed='';ranks=[];hist=[];quit=[false,false,false,false];dry=[0,0,0,0];
   turn=seats.findIndex(v=>v!=='off');$('err').textContent='';room=null;$('tag').textContent='';
   $('setup').hidden=true;$('play').hidden=false;begin();
 };
@@ -636,7 +680,7 @@ function leave(){
   $('new').textContent='Exit';$('tag').textContent='';$('link').textContent='';show('setup');rejoinOffer();
 }
 function pack(){return{pairs,host:room.host,owners:room.owners,names:room.names,seats,started:room.started,by:me,
-  s:JSON.stringify({pos,turn,pool,phase,sixes,bonus,die,moves,busy,over,last,rolls,tn,passed,ranks,dry,hist,tr,sent,flight,msg:$('msg').textContent})}}
+  s:JSON.stringify({pos,turn,pool,phase,sixes,bonus,die,moves,busy,over,last,rolls,tn,passed,ranks,dry,hist,tr,sent,quit,flight,msg:$('msg').textContent})}}
 function push(){if(room&&room.started&&!room.stale&&!remote){dirty=true;flush()}}
 async function flush(){
   if(writing)return;writing=true;
@@ -663,10 +707,12 @@ function onRoom(snap){
   if(!d.started){lobby();return}
   if(!room.owners.includes(me)){leave();note('That game has already started.');return}
   const g=JSON.parse(d.s);
+  const gone=[...quit];
   remote=true;gen++;dirty=false;room.started=true;room.stale=false;if(first){window.presence?.('rooms/'+room.code);if(!room.following){room.following=true;followRule()}}
-  ({pos,turn,pool,phase,sixes,bonus,die,moves,busy,over,last,rolls,tn,passed,ranks,dry,hist,tr,sent,flight}=g);
+  ({pos,turn,pool,phase,sixes,bonus,die,moves,busy,over,last,rolls,tn,passed,ranks,dry,hist,tr,sent,quit,flight}=g);
   show('play');$('new').textContent='Leave';
   $('tag').textContent='Room '+room.code;
+  quit=[0,1,2,3].map(i=>gone[i]||!!(g.quit&&g.quit[i]));quit.forEach((q,i)=>{if(q)seats[i]='off'});
   face(last);$('msg').textContent=g.msg;
   if(mine())busy=false;
   render();remote=false;
@@ -679,6 +725,7 @@ function onRoom(snap){
 // carry on from a saved state, finishing a move that was cut off halfway
 function resume(){
   busy=false;
+  if(seats[turn]==='off'){flight=null;next();return}
   if(flight){const{p,ids,to}=flight;ids.forEach(u=>pos[p][u]=to);busy=true;land(p,ids)}
   else if(done(turn))next();
   else if(phase==='move')choose();
@@ -727,6 +774,7 @@ function rejoinOffer(){
   };
 }
 function enter(code,host){
+  quit=[false,false,false,false];
   room={code,host,owners:[null,null,null,null],names:['','','',''],started:false,unsub:[],ref:db.doc('rooms/'+code)};
   note('');
 }
@@ -760,7 +808,7 @@ $('go').onclick=()=>{
   const fill=$('fill').checked;
   if(!fill&&room.owners.filter(Boolean).length<2){$('lobbymsg').textContent='Wait for another player, or let the computer play.';return}
   seats=room.owners.map(o=>o?'human':fill?'cpu':'off');
-  room.started=true;gen++;pos=[0,1,2,3].map(()=>[-1,-1,-1,-1]);over=false;busy=false;bonus=0;passed='';ranks=[];hist=[];dry=[0,0,0,0];flight=null;
+  room.started=true;gen++;pos=[0,1,2,3].map(()=>[-1,-1,-1,-1]);over=false;busy=false;bonus=0;passed='';ranks=[];hist=[];quit=[false,false,false,false];dry=[0,0,0,0];flight=null;
   turn=seats.findIndex(v=>v!=='off');
   window.presence?.('rooms/'+room.code);
   room.unsub.push(room.ref.onSnapshot(onRoom));
